@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function roleOf(uid) {
+      return exists(/databases/$(db)/documents/roles/$(uid))
+        ? get(/databases/$(db)/documents/roles/$(uid)).data.role
+        : 'user';
+    }
+    function myRole() { return roleOf(request.auth.uid); }
+    function canUpload() { return signedIn() && (myRole() == 'owner' || myRole() == 'admin'); }
+
+    // 登入過的人自己的基本資料（讓擁有者知道要把誰設成管理員）
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || myRole() == 'owner');
+      allow write: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'name', 'lastLogin']);
+    }
+
+    // 角色：沒有文件＝一般使用者。擁有者文件只能從主控台建立；
+    // 擁有者可以在 App 裡新增／移除管理員，但不能透過 App 產生另一個擁有者
+    match /roles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && myRole() == 'owner' && uid != request.auth.uid
+        && request.resource.data.role == 'admin';
+      allow delete: if signedIn() && myRole() == 'owner' && uid != request.auth.uid;
+    }
+
+    // 歌曲：songId＝「歌名|歌手」的 MD5（跟 App 內資料夾名稱相同）
+    // 防整包下載：一般使用者只能用歌曲 ID 單筆讀（get），不能列出整個歌庫（list）；
+    // 版本一次最多查 5 筆。擁有者／管理員不受限（排程、歌庫管理要用）。
+    match /songs/{songId} {
+      allow get: if signedIn();
+      allow list: if canUpload();
+      allow create, update: if canUpload()
+        && request.resource.data.keys().hasOnly(['title', 'artist', 'updatedAt']);
+      // 只有擁有者能刪整首歌（App 會先刪掉底下所有版本，再刪這筆）
+      allow delete: if signedIn() && myRole() == 'owner';
+
+      // 每個上傳者一個版本，文件 ID＝上傳者 UID → 誰都只能寫自己的版本，覆蓋不到別人的
+      match /versions/{uploader} {
+        allow get: if signedIn();
+        allow list: if canUpload() || (signedIn() && request.query.limit <= 5);
+        allow create, update: if canUpload()
+          && uploader == request.auth.uid
+          && request.resource.data.uploaderUid == request.auth.uid
+          && request.resource.data.role == myRole()
+          && request.resource.data.notes is string
+          && request.resource.data.notes.size() < 400000
+          && (!('lyrics' in request.resource.data) || request.resource.data.lyrics.size() < 400000);
+        allow delete: if signedIn() && (uploader == request.auth.uid || myRole() == 'owner');
+      }
+    }
+
+    // 認領：claims/{songId 或 wish_xxx}，多台同時錄時避免撞歌。擁有者／管理員可讀寫
+    match /claims/{id} {
+      allow read, write: if canUpload();
+    }
+
+    // 願望清單：wishes/{songId}，同一首歌一筆。登入的人都能看、許願（只能把自己加進 requesters、count +1）；
+    // 擁有者／管理員可以改狀態（done／notfound／pending）、刪除
+    match /wishes/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['title', 'artist', 'count', 'requesters', 'status', 'note', 'createdAt', 'updatedAt'])
+        && request.resource.data.requesters == [request.auth.uid]
+        && request.resource.data.count == 1
+        && request.resource.data.status == 'pending'
+        && request.resource.data.title is string && request.resource.data.title.size() <= 100
+        && request.resource.data.artist is string && request.resource.data.artist.size() <= 100;
+      allow update: if signedIn() && (
+        myRole() == 'owner' || myRole() == 'admin'
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requesters', 'count', 'updatedAt'])
+            && !(request.auth.uid in resource.data.requesters)
+            && request.resource.data.requesters == resource.data.requesters.concat([request.auth.uid])
+            && request.resource.data.count == resource.data.count + 1)
+      );
+      allow delete: if signedIn() && (myRole() == 'owner' || myRole() == 'admin');
+    }
+
+    // 問題回報：登入的人都能送出（只能以自己名義）；擁有者／管理員可以看、處理後刪除
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['songId', 'title', 'artist', 'type', 'note', 'player', 'durMs',
+             'notesSource', 'lyricOff', 'notesOff', 'reporterUid', 'reporterName', 'createdAt'])
+        && request.resource.data.type in ['pitch', 'lyrics', 'other']
+        && request.resource.data.note is string && request.resource.data.note.size() <= 1000;
+      allow read, delete: if signedIn() && (myRole() == 'owner' || myRole() == 'admin');
+    }
+  }
+}

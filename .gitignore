@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 機密：不可提交
+app/google-services.json
+keystore/
+*.jks
+*.keystore
+signing.properties

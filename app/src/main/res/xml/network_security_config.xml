@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 酷狗曲庫搜尋 API 與部分伴奏網站只有 http -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
