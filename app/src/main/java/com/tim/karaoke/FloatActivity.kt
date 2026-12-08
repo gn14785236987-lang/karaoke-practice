@@ -453,7 +453,7 @@ class FloatActivity : Activity() {
             setOnClickListener {
                 val t = tokenEdit.text.toString().trim()
                 if (t.isEmpty()) toast("請先貼上金鑰") else {
-                    getSharedPreferences("settings", MODE_PRIVATE).edit().putString(Updater.PREF_TOKEN, t).apply()
+                    Updater.saveToken(this@FloatActivity, t)
                     tokenEdit.setText("")
                     tokenEdit.hint = "金鑰已設定（重新貼上可更換）"
                     toast("已儲存在本機")

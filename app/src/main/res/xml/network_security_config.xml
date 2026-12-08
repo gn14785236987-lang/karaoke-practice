@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 酷狗曲庫搜尋 API 與部分伴奏網站只有 http -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- 預設只允許 HTTPS -->
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- 酷狗曲庫搜尋 API 只有 http，只對這個網域開放明文；只送出歌名／歌手關鍵字，不含任何個人資料 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">mobilecdn.kugou.com</domain>
+    </domain-config>
 </network-security-config>

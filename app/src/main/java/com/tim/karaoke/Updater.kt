@@ -24,7 +24,20 @@ object Updater {
 
     class Release(val build: Int, val name: String, val notes: String, val assetApiUrl: String, val size: Long)
 
-    fun token(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getString(PREF_TOKEN, "").orEmpty().trim()
+    /** 金鑰存在獨立的 secrets.xml（備份規則排除這個檔），舊版存在 settings.xml 的會自動搬過來 */
+    private fun secrets(ctx: Context) = ctx.getSharedPreferences("secrets", Context.MODE_PRIVATE)
+
+    fun token(ctx: Context): String {
+        val sp = secrets(ctx)
+        val old = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        old.getString(PREF_TOKEN, null)?.let { t ->
+            if (sp.getString(PREF_TOKEN, null).isNullOrEmpty()) sp.edit().putString(PREF_TOKEN, t).apply()
+            old.edit().remove(PREF_TOKEN).apply()
+        }
+        return sp.getString(PREF_TOKEN, "").orEmpty().trim()
+    }
+
+    fun saveToken(ctx: Context, t: String) = secrets(ctx).edit().putString(PREF_TOKEN, t).apply()
 
     fun currentBuild(ctx: Context): Long = try {
         val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)

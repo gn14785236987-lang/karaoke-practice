@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write      # 建置證明（artifact attestation）需要
+  attestations: write
 
 jobs:
   build:
@@ -63,6 +65,13 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk "out/Karaoke-v0.1.${{ github.run_number }}.apk"
+
+      # 建置證明：任何人都能用 gh attestation verify 驗證 APK 是哪個 commit、哪個 workflow 編出來的
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*.apk
 
       - uses: actions/upload-artifact@v4
         with:

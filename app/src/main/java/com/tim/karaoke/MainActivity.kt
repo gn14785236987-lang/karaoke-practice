@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             .setView(box)
             .setPositiveButton("檢查更新") { _, _ ->
                 val t = tokenEdit.text.toString().trim()
-                if (t.isNotEmpty()) getSharedPreferences("settings", MODE_PRIVATE).edit().putString(Updater.PREF_TOKEN, t).apply()
+                if (t.isNotEmpty()) Updater.saveToken(this, t)
                 checkUpdate(manual = true)
             }
             .setNegativeButton("關閉", null)
