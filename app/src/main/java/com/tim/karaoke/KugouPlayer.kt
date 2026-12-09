@@ -19,13 +19,21 @@ object KugouPlayer {
 
     private val BAD = Regex("""(?i)(dj|remix|live|伴奏|伴唱|純音樂|纯音乐|铃声|鈴聲|加速|倍速|1\.\d+x|版\)|版）|演唱会|演唱會|翻唱|cover)""")
 
-    /** 在背景執行緒呼叫 */
+    /** find 回傳 null 時的原因（給事件記錄看） */
+    @Volatile var lastError = ""
+
+    /** 在背景執行緒呼叫。連不上酷狗曲庫會重試 3 次（每次隔 2 秒），和「真的沒有這首」分開記錄 */
     fun find(title: String, artist: String): Hit? {
         val want = LyricsFetcher.canonicalKey(title, artist)
         val kw = URLEncoder.encode(if (artist.isNotBlank()) "$title $artist" else title, "UTF-8")
-        val json = LyricsFetcher.httpGetPublic("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=$kw&page=1&pagesize=20")
-            ?: return null
-        val info = try { JSONObject(json).optJSONObject("data")?.optJSONArray("info") } catch (_: Exception) { null } ?: return null
+        var info: org.json.JSONArray? = null
+        for (attempt in 1..3) {
+            val json = LyricsFetcher.httpGetPublic("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=$kw&page=1&pagesize=20")
+            info = try { json?.let { JSONObject(it).optJSONObject("data")?.optJSONArray("info") } } catch (_: Exception) { null }
+            if (info != null) break
+            if (attempt < 3) try { Thread.sleep(2000) } catch (_: InterruptedException) { }
+        }
+        if (info == null) { lastError = "連不上酷狗曲庫（試了 3 次）"; return null }
         val wantBad = BAD.containsMatchIn(title)
         var best: Hit? = null
         var bestScore = Int.MIN_VALUE
@@ -48,6 +56,7 @@ object KugouPlayer {
                 best = Hit(hash, song, singer, o.optInt("duration"), o.optLong("album_audio_id"))
             }
         }
+        if (best == null) lastError = if (info.length() == 0) "酷狗曲庫搜不到" else "搜尋結果的歌名／歌手都對不上（第一筆是「${info.optJSONObject(0)?.optString("filename")}」）"
         return best
     }
 

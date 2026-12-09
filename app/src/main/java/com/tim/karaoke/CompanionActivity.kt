@@ -1772,7 +1772,7 @@ class CompanionActivity : Activity() {
             runOnUiThread {
                 if (!listMode) { listBusy = false; return@runOnUiThread }
                 if (h == null) {
-                    appendLog("排隊：$title 酷狗曲庫找不到，略過")
+                    appendLog("排隊：$title 略過：${KugouPlayer.lastError}")
                     listBusy = false; nextListItem(); return@runOnUiThread
                 }
                 val target = LyricsFetcher.canonicalKey(h.songName, h.singer)
