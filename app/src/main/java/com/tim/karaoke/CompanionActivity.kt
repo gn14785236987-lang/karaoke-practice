@@ -1503,6 +1503,11 @@ class CompanionActivity : Activity() {
                             appendLog("願望：${w.title} 酷狗曲庫找不到")
                             nextWish(); return@runOnUiThread
                         }
+                        if (h.needsPurchase) {
+                            Cloud.setWishStatus(w.id, "notfound", "酷狗要另外購買數位專輯，無法播放")
+                            appendLog("願望：${w.title} 酷狗要另外購買數位專輯，跳過")
+                            nextWish(); return@runOnUiThread
+                        }
                         curWish = w
                         wishTarget = LyricsFetcher.canonicalKey(h.songName, h.singer)
                         wishPlayedAt = SystemClock.elapsedRealtime()
@@ -1656,7 +1661,19 @@ class CompanionActivity : Activity() {
                             if (msg.startsWith(KugouAccessService.NO_ACCOMP) && listMode) skipNoAccomp(h)
                             backToFront()
                         }
-                    } else calling = false
+                    } else {
+                        calling = false
+                        // 設定要自動切人聲、但無障礙服務沒連上：至少要切回來，不然會一直停在酷狗畫面
+                        if (helper) { appendLog("$label：⚠ 酷狗自動切人聲的無障礙服務沒連上，這首沒切人聲"); backToFront() }
+                    }
+                    return
+                }
+                // 酷狗跳出購買畫面（數位專輯、單曲付費）→ 關掉、不再重叫
+                if (helper && KugouAccessService.inst?.dismissPurchase() == true) {
+                    appendLog("$label：酷狗跳出購買畫面，這首要另外付費，已關掉")
+                    calling = false
+                    if (listMode) skipPurchase(h)
+                    backToFront()
                     return
                 }
                 if (!retried && el > 20_000) {
@@ -1830,8 +1847,13 @@ class CompanionActivity : Activity() {
                     appendLog("排隊：$title 本機已學過，不播")
                     listBusy = false; nextListItem(); return@runOnUiThread
                 }
-                val play = {
+                val play = play@{
                     listBusy = false
+                    if (h.needsPurchase) {
+                        // 酷狗會跳出「數位專輯購買」畫面、一直播不了 → 不叫酷狗，記錄後跳下一首
+                        noteSkipped(h, "要另外購買數位專輯")
+                        nextListItem(); return@play
+                    }
                     listCur = item; listTarget = target
                     listPlayedAt = SystemClock.elapsedRealtime()
                     listStatus = "叫酷狗播 ${listIdx}/${listItems.size}：$title"
@@ -1870,6 +1892,24 @@ class CompanionActivity : Activity() {
         listCur = null; listTarget = ""; listPlayedAt = 0
     }
 
+    /** 酷狗播不了的歌（要另外購買等）：記到 companion/skipped.txt，本輪跳過 */
+    private fun noteSkipped(h: KugouPlayer.Hit, why: String) {
+        try {
+            val f = java.io.File(filesDir, "companion/skipped.txt").apply { parentFile?.mkdirs() }
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            f.appendText("$day\t${h.fileName}\t$why\n")
+        } catch (_: Exception) { }
+        appendLog("排隊：${h.fileName} $why，已記錄，跳過")
+    }
+
+    /** 叫歌後酷狗跳出購買畫面：已由無障礙關掉，暫停、跳下一首 */
+    private fun skipPurchase(h: KugouPlayer.Hit) {
+        noteSkipped(h, "酷狗跳出購買畫面（這首要另外付費）")
+        pausePlayer()
+        Learner.idle(); pitchView.clearPoints()
+        listCur = null; listTarget = ""; listPlayedAt = 0
+    }
+
     /** 每秒一次：排隊模式下取代一般的自動學旋律判斷 */
     private fun listTick() {
         val now = MediaState.songKey
@@ -1897,6 +1937,7 @@ class CompanionActivity : Activity() {
         }
         if (SystemClock.elapsedRealtime() - listPlayedAt > 50_000) {
             appendLog("排隊：${c.first} 叫歌後播的是「${MediaState.title} - ${MediaState.artist}」，對不上，略過")
+            pausePlayer()   // 播的不是目標歌：先暫停，免得酷狗一直往下播
             listCur = null; listTarget = ""; listPlayedAt = 0
         }
     }

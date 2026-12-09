@@ -13,7 +13,9 @@ import java.net.URLEncoder
  * 連結格式不是官方公開的，酷狗改版可能失效。
  */
 object KugouPlayer {
-    class Hit(val hash: String, val songName: String, val singer: String, val durationSec: Int, val albumAudioId: Long) {
+    /** payType 2＝酷狗要單獨購買（數位專輯），VIP 也不能播（實測 2026-12-09：太妍 Unspecial 會跳出購買畫面） */
+    class Hit(val hash: String, val songName: String, val singer: String, val durationSec: Int, val albumAudioId: Long, val payType: Int = 0) {
+        val needsPurchase get() = payType == 2
         val fileName get() = "$singer - $songName"
     }
 
@@ -68,10 +70,11 @@ object KugouPlayer {
             else continue
             if (!wantBad && BAD.containsMatchIn(o.optString("filename") + song)) score -= 60  // DJ、倍速、演唱會版
             if (o.optInt("privilege") >= 8) score += 5
+            if (o.optInt("pay_type") == 2) score -= 80   // 要另外買數位專輯的版本排後面，有別的版本就用別的
             score -= i   // 搜尋排序越前面越好
             if (score > bestScore) {
                 bestScore = score
-                best = Hit(hash, song, singer, o.optInt("duration"), o.optLong("album_audio_id"))
+                best = Hit(hash, song, singer, o.optInt("duration"), o.optLong("album_audio_id"), o.optInt("pay_type"))
             }
         }
         if (best == null) lastError = if (info.length() == 0) "酷狗曲庫搜不到" else "搜尋結果的歌名／歌手都對不上（第一筆是「${info.optJSONObject(0)?.optString("filename")}」）"
