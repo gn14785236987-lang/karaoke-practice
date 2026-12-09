@@ -22,8 +22,25 @@ object KugouPlayer {
     /** find 回傳 null 時的原因（給事件記錄看） */
     @Volatile var lastError = ""
 
-    /** 在背景執行緒呼叫。連不上酷狗曲庫會重試 3 次（每次隔 2 秒），和「真的沒有這首」分開記錄 */
+    /**
+     * 在背景執行緒呼叫。歌名對不上時，再試「 - 」拆開的每一段，以及去掉《…》說明的歌名
+     * （KKBOX 常寫成「棠棣賦 - 電視劇《兩京十五日》主題曲」「甲乙丙丁Strangers - 你我怎麼兩清」）
+     */
     fun find(title: String, artist: String): Hit? {
+        findOne(title, artist)?.let { return it }
+        if (lastError.startsWith("連不上")) return null
+        val err = lastError
+        val alts = LinkedHashSet<String>()
+        title.split(" - ").map { it.trim() }.filter { it.length >= 2 }.forEach { alts += it }
+        alts += title.replace(Regex("""[《〈].*?[》〉]"""), " ").replace(Regex("""\s*-\s*(電視劇|电视剧|電影|电影|影集|網劇|网剧|劇集|剧集|動畫|动画).*$"""), "").trim()
+        alts.remove(title)
+        for (t in alts) if (t.isNotBlank()) findOne(t, artist)?.let { return it }
+        lastError = err
+        return null
+    }
+
+    /** 連不上酷狗曲庫會重試 3 次（每次隔 2 秒），和「真的沒有這首」分開記錄 */
+    private fun findOne(title: String, artist: String): Hit? {
         val want = LyricsFetcher.canonicalKey(title, artist)
         // 空白要編成 %20：酷狗搜尋把「+」當成字面，會搜到一堆標題含「Shape Of You Ed Sheeran」的翻唱，正版反而不在前 20 筆
         val kw = URLEncoder.encode(if (artist.isNotBlank()) "$title $artist" else title, "UTF-8").replace("+", "%20")

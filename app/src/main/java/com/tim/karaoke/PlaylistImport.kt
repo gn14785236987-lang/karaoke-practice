@@ -50,7 +50,7 @@ object PlaylistImport {
         val d = j.getJSONObject("data")
         val arr = d.getJSONObject("charts").getJSONArray("song")
         val out = (0 until arr.length()).map { arr.getJSONObject(it) }
-            .map { it.optString("song_name") to it.optString("artist_name") }
+            .map { it.optString("song_name") to firstArtist(it.optString("artist_name")) }
         val catName = KKBOX_CHARTS.entries.firstOrNull { it.value == cate }?.key ?: "$cate"
         return Result("KKBOX 風雲榜 $catName 日榜（${d.optString("date")}）", out)
     }
