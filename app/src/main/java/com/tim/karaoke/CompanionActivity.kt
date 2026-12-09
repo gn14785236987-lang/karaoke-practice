@@ -1933,6 +1933,7 @@ class CompanionActivity : Activity() {
         }
         if (SystemClock.elapsedRealtime() - listPlayedAt > 50_000) {
             appendLog("排隊：${c.first} 叫歌後播的是「${MediaState.title} - ${MediaState.artist}」，對不上，略過")
+            pausePlayer()   // 播的不是目標歌：先暫停，免得酷狗一直往下播
             listCur = null; listTarget = ""; listPlayedAt = 0
         }
     }
