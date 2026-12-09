@@ -5,7 +5,6 @@ import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -71,11 +70,6 @@ class KugouAccessService : AccessibilityService() {
         return false
     }
 
-    private fun tap(x: Float, y: Float) {
-        val path = Path().apply { moveTo(x, y) }
-        dispatchGesture(GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null)
-    }
 
     /**
      * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拉到最右邊（toRight=true，學旋律用：只剩人聲）或最左邊，最後關掉面板。
@@ -125,25 +119,25 @@ class KugouAccessService : AccessibilityService() {
         }
         val ri = seek.rangeInfo
         val before = ri?.current
-        if (ri != null) {
-            val want = if (toRight) ri.max else ri.min
-            if (ri.current != want) {
-                val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, want) }
-                if (!seek.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) tapEnd(seek, toRight)
-            }
-        } else tapEnd(seek, toRight)
+        // 實測：這個滑桿不接受無障礙的「設定數值」，用點的又會點到右下角浮著的廣告紅包 →
+        // 改用拖曳：從滑桿另一端（避開廣告）按下，一路拖到目標端
+        dragTo(seek, toRight)
         h.postDelayed({
             val after = kugouRoot()?.let { panelSeek(it) }?.rangeInfo
-            val range = if (ri != null) "（範圍 ${ri.min.toInt()}～${ri.max.toInt()}）" else "（讀不到滑桿數值，改用點擊）"
+            val range = if (ri != null) "（範圍 ${ri.min}～${ri.max}）" else "（讀不到滑桿數值）"
             val ok = after != null && after.current == (if (toRight) after.max else after.min)
-            val msg = "$swMsg，声伴比例 ${before?.toInt() ?: "?"}→${after?.current?.toInt() ?: "?"}$range" + if (toRight) "，目標最右邊（只留人聲）" else "，目標最左邊"
+            val msg = "$swMsg，声伴比例 ${before ?: "?"}→${after?.current ?: "?"}$range" + if (toRight) "，目標最右邊（只留人聲）" else "，目標最左邊"
             performGlobalAction(GLOBAL_ACTION_BACK)      // 關掉面板
             finish(ok || ri == null, msg)
-        }, 800)
+        }, 1500)
     }
 
-    private fun tapEnd(seek: AccessibilityNodeInfo, toRight: Boolean) {
+    private fun dragTo(seek: AccessibilityNodeInfo, toRight: Boolean) {
         val b = Rect(); seek.getBoundsInScreen(b)
-        tap(if (toRight) b.right - 10f else b.left + 10f, b.exactCenterY())
+        val y = b.exactCenterY()
+        val (x0, x1) = if (toRight) (b.left + 6f) to (b.right - 2f) else (b.exactCenterX()) to (b.left + 2f)
+        val path = Path().apply { moveTo(x0, y); lineTo(x1, y) }
+        dispatchGesture(GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 600)).build(), null, null)
     }
 }
