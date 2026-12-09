@@ -1661,7 +1661,11 @@ class CompanionActivity : Activity() {
                             if (msg.startsWith(KugouAccessService.NO_ACCOMP) && listMode) skipNoAccomp(h)
                             backToFront()
                         }
-                    } else calling = false
+                    } else {
+                        calling = false
+                        // 設定要自動切人聲、但無障礙服務沒連上：至少要切回來，不然會一直停在酷狗畫面
+                        if (helper) { appendLog("$label：⚠ 酷狗自動切人聲的無障礙服務沒連上，這首沒切人聲"); backToFront() }
+                    }
                     return
                 }
                 // 酷狗跳出購買畫面（數位專輯、單曲付費）→ 關掉、不再重叫
