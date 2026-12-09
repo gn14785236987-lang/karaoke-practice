@@ -269,6 +269,7 @@ class CompanionActivity : Activity() {
                 else -> "等待下一首"
             }
             if (wishMode) "願望清單排程中｜已學 ${Learner.autoDone} 首｜$wishStatus"
+            else if (listMode) "排隊錄歌中｜已學 ${Learner.autoDone} 首｜$listStatus"
             else "自動學旋律中｜已學 ${Learner.autoDone} 首｜$cur"
         } else if (Learner.capturing && Learner.key == key) {
             val lv = Learner.level
@@ -1146,11 +1147,20 @@ class CompanionActivity : Activity() {
         })
         action(adv, "切換這首的歌手男／女聲") { toggleVoice() }
         action(adv, "已學歌曲／匯出匯入") { startActivity(Intent(this, LearnedActivity::class.java)) }
+        // 內部測試版：不用登入管理帳號也能測排隊錄歌（學好只存本機，沒有上傳權限就不會上傳）
+        if (BuildConfig.DEV && Cloud.role != "owner" && Cloud.role != "admin") {
+            action(adv, "［測試版］排隊錄歌") { listDialog() }
+            action(adv, "［測試版］歌單連結轉排隊錄歌") { importDialog() }
+            action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
+        }
 
         // ── 管理（只有擁有者／管理員看得到）
         if (Cloud.role == "owner" || Cloud.role == "admin") {
             label(pg, "管理（${Cloud.roleName(Cloud.role)}）")
-            action(pg, "自動學旋律（整個歌單）") { autoLearnDialog() }
+            action(pg, "排隊錄歌（App 自己排歌單，學過的不播）") { listDialog() }
+            action(pg, "歌單連結轉排隊錄歌（KKBOX 風雲榜、Spotify、YouTube Music、Apple Music、酷狗）") { importDialog() }
+            action(pg, "自動學旋律（跟著酷狗歌單，舊模式）") { autoLearnDialog() }
+            action(pg, "酷狗自動切人聲（無障礙，選用）") { vocalHelperDialog() }
             action(pg, "願望清單排程錄製（模擬器）") { wishDialog() }
             action(pg, "學旋律比對測試" + if (learnTest) "（開啟中）" else "") { testDialog() }
             pg.addView(android.widget.Switch(this).apply {
@@ -1226,11 +1236,14 @@ class CompanionActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("學旋律")
-            .setItems(arrayOf("學這首（手動）", "自動學旋律（整個歌單，學過的跳過）", "已學歌曲清單／刪除")) { _, which ->
+            .setItems(arrayOf("學這首（手動）", "排隊錄歌（App 自己排歌單，學過的不播）", "自動學旋律（跟著酷狗歌單，舊模式）",
+                "酷狗自動切人聲（無障礙，選用）", "已學歌曲清單／刪除")) { _, which ->
                 when (which) {
                     0 -> manualLearn()
-                    1 -> autoLearnDialog()
-                    2 -> startActivity(Intent(this, LearnedActivity::class.java))
+                    1 -> listDialog()
+                    2 -> autoLearnDialog()
+                    3 -> vocalHelperDialog()
+                    4 -> startActivity(Intent(this, LearnedActivity::class.java))
                 }
             }
             .show()
@@ -1307,11 +1320,22 @@ class CompanionActivity : Activity() {
         }
     }
 
+    /** 舊模式遇到學過的歌：true＝照常播完不錄（不快速切歌），false＝馬上切下一首 */
+    private var autoPlayThrough: Boolean
+        get() = prefs.getBoolean("autoPlayThrough", false)
+        set(v) { prefs.edit().putBoolean("autoPlayThrough", v).apply() }
+
     private fun autoLearnDialog() {
+        val playThrough = android.widget.CheckBox(this).apply {
+            text = "學過的歌照常播完、不錄（不快速切歌）"
+            isChecked = autoPlayThrough
+        }
         AlertDialog.Builder(this)
-            .setTitle("自動學旋律")
+            .setTitle("自動學旋律（舊模式）")
+            .setView(LinearLayout(this).apply { setPadding(dp(20), 0, dp(20), 0); addView(playThrough) })
             .setMessage(
-                "開著這個畫面，酷狗播到還沒學過的歌就自動錄，播完自動存檔；學過的歌會自動切到下一首。\n" +
+                "開著這個畫面，酷狗播到還沒學過的歌就自動錄，播完自動存檔；學過的歌會自動切到下一首（可在下方改成照常播完）。\n" +
+                "想避免快速切歌，建議改用「排隊錄歌」：App 先挑出沒學過的歌，再一首首叫酷狗播。\n" +
                 "有登入共享歌庫的話，會先查雲端：別人學過就直接下載（擁有者版本優先），不用重錄。\n\n" +
                 "• 酷狗用「列表循環／順序播放」放歌單，最好切到「人聲」\n" +
                 "• 接上充電器，留在這個畫面，螢幕會自動調暗但保持亮著（鎖螢幕系統會中止錄製）\n" +
@@ -1319,7 +1343,7 @@ class CompanionActivity : Activity() {
                 "• 結果可以在「已學歌曲清單」看、刪除有問題的歌\n\n" +
                 "按「開始」後系統會問能不能錄製，請按允許。"
             )
-            .setPositiveButton("開始") { _, _ -> wishMode = false; pendingAuto = true; askProjection() }
+            .setPositiveButton("開始") { _, _ -> autoPlayThrough = playThrough.isChecked; wishMode = false; listMode = false; pendingAuto = true; askProjection() }
             .setNegativeButton("取消", null)
             .show()
     }
@@ -1358,6 +1382,20 @@ class CompanionActivity : Activity() {
                     }
                 }
                 appendLog("願望清單排程開始（%02d:00–%02d:00）".format(wishStart, wishEnd))
+            }
+            if (listMode) {
+                listIdx = 0; listCur = null; listTarget = ""; listBusy = false; listPlayedAt = 0
+                onSaved = { k, ok, msg ->
+                    val c = listCur
+                    if (c != null && k == listTarget) {
+                        appendLog("排隊：${c.first} " + if (ok) "學好了" else "失敗，$msg")
+                        pausePlayer()
+                        // 換下一首前稍等幾秒，像人在選歌，不連續快速切換
+                        bgHandler.postDelayed({ if (listMode) nextListItem() }, 3000L + (Math.random() * 4000).toLong())
+                        listCur = null; listTarget = ""
+                    }
+                }
+                appendLog("排隊錄歌開始：共 ${listItems.size} 首")
             }
             autoLastKey = ""
             autoSkips = 0
@@ -1430,7 +1468,7 @@ class CompanionActivity : Activity() {
             .setPositiveButton("開始") { _, _ ->
                 wishStart = (s.text.toString().toIntOrNull() ?: 1).coerceIn(0, 23)
                 wishEnd = (e.text.toString().toIntOrNull() ?: 7).coerceIn(0, 23)
-                wishMode = true; pendingAuto = true; wishIdle = false; startWishWatch()
+                wishMode = true; listMode = false; pendingAuto = true; wishIdle = false; startWishWatch()
                 askProjection()
             }.setNegativeButton("取消", null).show()
     }
@@ -1469,13 +1507,7 @@ class CompanionActivity : Activity() {
                         wishTarget = LyricsFetcher.canonicalKey(h.songName, h.singer)
                         wishPlayedAt = SystemClock.elapsedRealtime()
                         appendLog("願望：叫酷狗播放 ${h.fileName}")
-                        try { KugouPlayer.play(this, h) } catch (ex: Exception) {
-                            appendLog("願望：叫不起酷狗 ${ex.message}"); stopAuto("叫不起酷狗"); return@runOnUiThread
-                        }
-                        // 回到練歌畫面（酷狗被叫到前景後）
-                        pitchView.postDelayed({
-                            startActivity(Intent(this, CompanionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                        }, 4000)
+                        if (!callKugou(h, wishTarget, "願望：${w.title}")) { stopAuto("叫不起酷狗"); return@runOnUiThread }
                     }
                 }.start()
                 }
@@ -1556,27 +1588,324 @@ class CompanionActivity : Activity() {
             }
             if (!wishBusy) nextWish(); return
         }
+        if (calling) return
         if (now == wishTarget && MediaState.playing) {
             if (learnedFile(now).exists()) {
                 Cloud.setWishStatus(w.id, "done", "本機已有"); nextWish(); return
             }
             Learner.begin(now, MediaState.durationMs)
-            if (MediaState.position() > 15_000) {
+            if (MediaState.position() > 3_000) {
                 MediaState.safeSeek(MediaState.controller, 0)
             }
             wishStatus = "錄製：${w.title}"
             return
         }
-        if (SystemClock.elapsedRealtime() - wishPlayedAt > 25_000) {
+        if (SystemClock.elapsedRealtime() - wishPlayedAt > 50_000) {
             Cloud.setWishStatus(w.id, "notfound", "叫歌後播的是「${MediaState.title} - ${MediaState.artist}」，對不上")
             appendLog("願望：${w.title} 播放後對不上（${MediaState.title}）")
             nextWish()
         }
     }
 
+    // ───────── 叫酷狗播指定歌：播對了才算數 ─────────
+    // 實測（2026-12-09 模擬器）：酷狗一定會被叫到前景；已開著時約 1 秒播到，冷啟動要 12～16 秒。
+    // 叫完 1.5 秒就切回練歌畫面，酷狗在背景照樣會播；有開「酷狗自動切人聲」時，要等播到目標歌、設好伴唱才切回。
+    private var callSeq = 0
+    /** 叫歌中（等酷狗播到目標、設定伴唱）：這段期間不開始錄 */
+    @Volatile private var calling = false
+
+    private var kgAutoVocal: Boolean
+        get() = prefs.getBoolean("kgAutoVocal", true)
+        set(v) { prefs.edit().putBoolean("kgAutoVocal", v).apply() }
+
+    private fun vocalHelperOn() = kgAutoVocal && KugouAccessService.inst != null
+
+    private fun backToFront() {
+        try {
+            startActivity(Intent(this, CompanionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } catch (_: Exception) { }
+    }
+
+    /** 叫酷狗播 h，等到媒體資訊變成 target 才算播到；20 秒沒播到重叫一次，45 秒放棄。回傳 false＝叫不起酷狗 */
+    private fun callKugou(h: KugouPlayer.Hit, target: String, label: String): Boolean {
+        val seq = ++callSeq
+        calling = true
+        val t0 = SystemClock.elapsedRealtime()
+        try { KugouPlayer.play(this, h) } catch (ex: Exception) {
+            calling = false
+            appendLog("$label：叫不起酷狗 ${ex.message}")
+            return false
+        }
+        val helper = vocalHelperOn()
+        if (!helper) bgHandler.postDelayed({ if (seq == callSeq) backToFront() }, 1500)
+        var retried = false
+        val poll = object : Runnable {
+            override fun run() {
+                if (seq != callSeq) return
+                MediaState.refresh(this@CompanionActivity)
+                val el = SystemClock.elapsedRealtime() - t0
+                if (MediaState.songKey == target) {
+                    appendLog("$label：酷狗 %.1f 秒後播到目標歌".format(el / 1000.0))
+                    if (!MediaState.playing) try { MediaState.controller?.transportControls?.play() } catch (_: Throwable) { }
+                    val svc = KugouAccessService.inst
+                    if (helper && svc != null) {
+                        svc.ensureSingAlong(toLeft = true) { ok, msg ->
+                            if (seq != callSeq) return@ensureSingAlong
+                            appendLog("$label：" + (if (ok) "" else "⚠ ") + msg)
+                            calling = false
+                            if (msg.startsWith(KugouAccessService.NO_ACCOMP) && listMode) skipNoAccomp(h)
+                            backToFront()
+                        }
+                    } else calling = false
+                    return
+                }
+                if (!retried && el > 20_000) {
+                    retried = true
+                    appendLog("$label：20 秒還沒播到（目前是「${MediaState.title}」），重叫一次")
+                    try { KugouPlayer.play(this@CompanionActivity, h) } catch (_: Exception) { }
+                    if (!helper) bgHandler.postDelayed({ if (seq == callSeq) backToFront() }, 1500)
+                }
+                if (el > 45_000) {
+                    appendLog("$label：45 秒還是沒播到目標歌（目前是「${MediaState.title}」）")
+                    calling = false
+                    backToFront()
+                    return
+                }
+                bgHandler.postDelayed(this, 500)
+            }
+        }
+        bgHandler.postDelayed(poll, 500)
+        return true
+    }
+
+    private fun vocalHelperDialog() {
+        val on = KugouAccessService.enabled(this)
+        val cb = android.widget.CheckBox(this).apply { text = "叫酷狗播歌時自動開伴唱、切到人聲"; isChecked = kgAutoVocal }
+        AlertDialog.Builder(this)
+            .setTitle("酷狗自動切人聲（選用）")
+            .setView(LinearLayout(this).apply { setPadding(dp(20), 0, dp(20), 0); addView(cb) })
+            .setMessage(
+                "酷狗完全重開後，伴唱會變回關閉。打開這個功能後，「排隊錄歌」和「願望清單排程」叫酷狗播歌時，" +
+                "會自動點開酷狗的「伴唱」，把聲伴比例拖到最左邊（人声端，藍色完全消失＝純人聲），再切回練歌畫面。\n\n" +
+                "需要到系統設定 → 無障礙 → 「練歌：酷狗自動切人聲」打開。只讀取酷狗播放頁上的按鈕，不讀其他 App。\n" +
+                "酷狗改版可能失效，結果會寫在事件記錄。伴唱是酷狗超級 VIP 功能。\n\n" +
+                "目前：" + if (on) "無障礙已開啟" else "無障礙未開啟"
+            )
+            .setPositiveButton(if (on) "儲存" else "儲存並去開啟") { _, _ ->
+                kgAutoVocal = cb.isChecked
+                if (!on && cb.isChecked) try {
+                    startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) { }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    // ───────── 排隊錄歌（App 自己排歌單） ─────────
+    // 不在酷狗歌單裡快速切歌：App 先挑出還沒學過的歌，再一首首叫酷狗播，播完才換下一首。
+    private var listMode = false
+    private var listItems: List<Pair<String, String>> = emptyList()
+    private var listIdx = 0
+    private var listCur: Pair<String, String>? = null
+    private var listTarget = ""
+    private var listPlayedAt = 0L
+    private var listBusy = false
+    private var listStatus = ""
+
+    /** 「歌名 - 歌手」一行一首；只有歌名也可以 */
+    private fun parseList(text: String): List<Pair<String, String>> = text.lines()
+        .map { it.trim().trimStart('•', '-', '*', ' ').trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .map { line ->
+            val i = line.lastIndexOf(" - ")
+            if (i > 0) line.substring(0, i).trim() to line.substring(i + 3).trim() else line to ""
+        }
+        .distinct()
+
+    /** 歌單連結（或 KKBOX 風雲榜）→ 讀出歌名清單 → 帶進排隊錄歌畫面讓你看過再開始 */
+    private fun importDialog() {
+        val pad = dp(16)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        var dlg: AlertDialog? = null
+        fun load(src: String) {
+            dlg?.dismiss()
+            Toast.makeText(this, "讀取歌單中…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val r = PlaylistImport.fetch(src)
+                runOnUiThread {
+                    if (r.error != null || r.songs.isEmpty()) {
+                        appendLog("歌單匯入失敗：${r.error ?: "沒有歌"}（$src）")
+                        AlertDialog.Builder(this).setTitle("讀不到歌單").setMessage(r.error ?: "這個歌單沒有歌")
+                            .setPositiveButton("好", null).show()
+                    } else {
+                        appendLog("歌單匯入：${r.name}，${r.songs.size} 首")
+                        listDialog(PlaylistImport.toLines(r.songs), "${r.name}（${minOf(r.songs.size, 200)} 首）")
+                    }
+                }
+            }.start()
+        }
+        col.addView(TextView(this).apply { text = "KKBOX 風雲榜日榜（每天更新，各 50 首）"; setPadding(0, 0, 0, dp(4)) })
+        val grid = android.widget.GridLayout(this).apply { columnCount = 3 }
+        for ((name, cate) in PlaylistImport.KKBOX_CHARTS) grid.addView(Button(this).apply {
+            text = name; setOnClickListener { load("kkbox-chart:$cate") }
+        })
+        col.addView(grid)
+        val edit = android.widget.EditText(this).apply {
+            hint = "或貼上歌單連結"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        col.addView(edit)
+        col.addView(TextView(this).apply {
+            textSize = 12f
+            text = "支援：Spotify、YouTube Music、Apple Music 的公開歌單，酷狗歌單。KKBOX 一般歌單網站會擋自動讀取，目前只支援風雲榜。\n讀到後會先帶進排隊錄歌畫面，你看過、可以刪改，再按開始。"
+        })
+        val d = AlertDialog.Builder(this).setTitle("歌單連結轉排隊錄歌").setView(col)
+            .setPositiveButton("讀取連結", null).setNegativeButton("取消", null).show()
+        dlg = d
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val t = edit.text.toString().trim()
+            if (t.isEmpty()) Toast.makeText(this, "先貼上連結", Toast.LENGTH_SHORT).show() else load(t)
+        }
+    }
+
+    private fun listDialog(prefill: String? = null, source: String? = null) {
+        val pad = dp(16)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        if (source != null) col.addView(TextView(this).apply { text = "來源：$source"; textSize = 13f })
+        val edit = android.widget.EditText(this).apply {
+            hint = "一行一首：歌名 - 歌手\n例如：晴天 - 周杰倫"
+            setText(prefill ?: prefs.getString("queueList", ""))
+            minLines = 6; maxLines = 12
+            gravity = android.view.Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        col.addView(edit)
+        col.addView(TextView(this).apply {
+            textSize = 12f
+            text = "App 會先挑出還沒學過的歌（本機有、共享歌庫有的都不播），再一首首叫酷狗播放、錄音、播完才換下一首，不會在酷狗裡快速切歌。\n" +
+                "• 開著這個畫面，接上充電器（螢幕會調暗但保持亮著）\n" +
+                "• 建議到「酷狗自動切人聲」打開無障礙，酷狗重開後也會自動切到人聲" +
+                if (!android.provider.Settings.canDrawOverlays(this@CompanionActivity)) "\n⚠ 建議先允許「顯示在其他應用程式上層」（首頁→動態歌詞設定→權限），叫歌後才能自動回到這個畫面。" else ""
+        })
+        AlertDialog.Builder(this).setTitle("排隊錄歌").setView(col)
+            .setPositiveButton("開始") { _, _ ->
+                val t = edit.text.toString()
+                prefs.edit().putString("queueList", t).apply()
+                val items = parseList(t)
+                if (items.isEmpty()) return@setPositiveButton Toast.makeText(this, "清單是空的", Toast.LENGTH_SHORT).show()
+                listItems = items
+                wishMode = false; listMode = true; pendingAuto = true
+                askProjection()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    /** 學過了嗎：本機有音準線 */
+    private fun listLearned(k: String) = k.isNotEmpty() && learnedFile(k).exists()
+
+    private fun nextListItem() {
+        listCur = null; listTarget = ""; listPlayedAt = 0
+        if (!listMode || listBusy) return
+        // 先在本機就能判斷的直接略過，完全不碰酷狗
+        while (listIdx < listItems.size) {
+            val (t, a) = listItems[listIdx]
+            if (!listLearned(LyricsFetcher.canonicalKey(t, a))) break
+            appendLog("排隊：$t 本機已學過，不播")
+            listIdx++
+        }
+        if (listIdx >= listItems.size) { stopAuto("排隊清單都處理完了"); return }
+        val item = listItems[listIdx++]
+        val (title, artist) = item
+        listBusy = true
+        listStatus = "處理 ${listIdx}/${listItems.size}：$title"
+        Thread {
+            val h = KugouPlayer.find(title, artist)
+            runOnUiThread {
+                if (!listMode) { listBusy = false; return@runOnUiThread }
+                if (h == null) {
+                    appendLog("排隊：$title 略過：${KugouPlayer.lastError}")
+                    listBusy = false; nextListItem(); return@runOnUiThread
+                }
+                val target = LyricsFetcher.canonicalKey(h.songName, h.singer)
+                if (listLearned(target)) {
+                    appendLog("排隊：$title 本機已學過，不播")
+                    listBusy = false; nextListItem(); return@runOnUiThread
+                }
+                val play = {
+                    listBusy = false
+                    listCur = item; listTarget = target
+                    listPlayedAt = SystemClock.elapsedRealtime()
+                    listStatus = "叫酷狗播 ${listIdx}/${listItems.size}：$title"
+                    appendLog("排隊：叫酷狗播放 ${h.fileName}")
+                    if (!callKugou(h, target, "排隊：$title")) stopAuto("叫不起酷狗")
+                }
+                if (Cloud.uid == null) { play(); return@runOnUiThread }
+                // 共享歌庫已經有人學過 → 直接下載，不播
+                val id = entryDir(target).name
+                Cloud.lookup(target) { ids -> Cloud.versionsAny(listOf(id) + ids) { vs, _ ->
+                    if (!listMode) { listBusy = false; return@versionsAny }
+                    val v = vs?.firstOrNull()
+                    if (v != null) {
+                        Cloud.saveLocal(this, Cloud.CloudSong(id, h.songName, h.singer), v)
+                        appendLog("排隊：$title 共享歌庫已有（${v.uploaderName}），已下載，不播")
+                        listBusy = false; nextListItem()
+                    } else play()
+                } }
+            }
+        }.start()
+    }
+
+    /**
+     * 酷狗說這首「暂无伴唱资源」：記到 companion/no_accomp.txt，本輪跳過不錄。
+     * 不永久排除（Tim：可能是歌太新，之後會補），下次排隊會再試。
+     */
+    private fun skipNoAccomp(h: KugouPlayer.Hit) {
+        try {
+            val f = java.io.File(filesDir, "companion/no_accomp.txt").apply { parentFile?.mkdirs() }
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            f.appendText("$day\t${h.fileName}\n")
+        } catch (_: Exception) { }
+        appendLog("排隊：${h.fileName} 酷狗沒有伴唱資源，已記錄，本輪跳過")
+        try { MediaState.controller?.transportControls?.pause() } catch (_: Throwable) { }
+        Learner.idle(); pitchView.clearPoints()
+        listCur = null; listTarget = ""; listPlayedAt = 0
+    }
+
+    /** 每秒一次：排隊模式下取代一般的自動學旋律判斷 */
+    private fun listTick() {
+        val now = MediaState.songKey
+        val lk = Learner.key
+        if (lk.isNotEmpty()) {
+            val ending = now == lk && Learner.durationMs > 0 && MediaState.position() >= Learner.durationMs - 1500
+            if (now != lk || ending) {
+                saveCurrent(quiet = true)   // 存完由 onSaved 叫下一首
+                Learner.idle()
+                pitchView.clearPoints()
+            }
+            return
+        }
+        val c = listCur
+        if (c == null) {
+            if (!listBusy && listTarget.isEmpty() && listPlayedAt == 0L && !calling) nextListItem()
+            return
+        }
+        if (calling) return
+        if (now == listTarget && MediaState.playing) {
+            if (MediaState.position() > 3_000) MediaState.safeSeek(MediaState.controller, 0)
+            Learner.begin(now, MediaState.durationMs)
+            listStatus = "錄製 ${listIdx}/${listItems.size}：${c.first}"
+            return
+        }
+        if (SystemClock.elapsedRealtime() - listPlayedAt > 50_000) {
+            appendLog("排隊：${c.first} 叫歌後播的是「${MediaState.title} - ${MediaState.artist}」，對不上，略過")
+            listCur = null; listTarget = ""; listPlayedAt = 0
+        }
+    }
+
+
     private fun autoTick() {
         if (!Learner.auto || !Learner.capturing) return
         if (wishMode) return wishTick()
+        if (listMode) return listTick()
         val now = MediaState.songKey
         val lk = Learner.key
         val ending = lk.isNotEmpty() && now == lk && Learner.durationMs > 0 &&
@@ -1655,12 +1984,17 @@ class CompanionActivity : Activity() {
             stopAuto("連續 50 首都學過了，歌單應該都學完了")
             return
         }
+        if (autoPlayThrough) {
+            appendLog(log.replace("切下一首", "照常播完不錄").replace("，跳過", "，照常播完不錄"))
+            return
+        }
         appendLog(log)
         try { MediaState.controller?.transportControls?.skipToNext() } catch (_: Throwable) { }
     }
 
     private fun stopAuto(reason: String) {
         wishMode = false; curWish = null; onSaved = null
+        listMode = false; listCur = null; listTarget = ""; listPlayedAt = 0; callSeq++; calling = false
         wishIdle = false; stopWishWatch()
         if (Learner.key.isNotEmpty()) saveCurrent(quiet = true)
         Learner.idle()

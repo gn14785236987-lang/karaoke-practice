@@ -26,7 +26,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="@string/app_label"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
 
         <activity
@@ -98,6 +98,20 @@
             android:name=".CaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
+
+        <!-- 選用：叫酷狗播歌時自動打開伴唱、切到人聲（使用者自己在系統無障礙設定開啟） -->
+        <service
+            android:name=".KugouAccessService"
+            android:exported="false"
+            android:label="@string/kugou_access_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/kugou_access" />
+        </service>
 
         <receiver
             android:name=".InstallReceiver"

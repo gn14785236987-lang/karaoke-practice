@@ -19,7 +19,7 @@ import java.net.URL
  */
 object Updater {
     private val REPO = BuildConfig.UPDATE_REPO
-    private const val TAG_PREFIX = "karaoke-build-"
+    private val TAG_PREFIX = BuildConfig.UPDATE_TAG_PREFIX   // 正式版 karaoke-build-、內部測試版 karaoke-dev-
     const val PREF_TOKEN = "gh_token"
 
     class Release(val build: Int, val name: String, val notes: String, val assetApiUrl: String, val size: Long)
@@ -42,7 +42,7 @@ object Updater {
     fun currentBuild(ctx: Context): Long = try {
         val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
         // Release tags use the final component of versionName (e.g. 0.1.18).
-        pi.versionName.orEmpty().substringAfterLast('.').toLongOrNull() ?: 0L
+        pi.versionName.orEmpty().removeSuffix("-dev").substringAfterLast('.').toLongOrNull() ?: 0L   // 測試版是 0.1.N-dev
     } catch (_: Exception) {
         0L
     }

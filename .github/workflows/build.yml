@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      dev:
+        description: '內部測試版（套件名 com.tim.karaoke.dev、發 pre-release，不影響正式版的 App 內更新）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +21,7 @@ jobs:
     env:
       HAS_FIREBASE: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
       HAS_SIGNING: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      DEV_BUILD: ${{ inputs.dev && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +44,21 @@ jobs:
           else
             echo "::warning::未設定 GOOGLE_SERVICES_JSON，使用範例檔；共享歌庫功能無法使用"
             cp app/google-services.json.example app/google-services.json
+          fi
+          # 內部測試版的套件名不同：複製一份設定給 com.tim.karaoke.dev（共享歌庫登入可能要在 Firebase 另外加這個套件才能用）
+          if [ "$DEV_BUILD" = "true" ]; then
+            python3 - <<'PY'
+          import json
+          p = "app/google-services.json"
+          d = json.load(open(p))
+          cs = d["client"]
+          src = next(c for c in cs if c["client_info"]["android_client_info"]["package_name"] == "com.tim.karaoke")
+          if not any(c["client_info"]["android_client_info"]["package_name"] == "com.tim.karaoke.dev" for c in cs):
+              dev = json.loads(json.dumps(src))
+              dev["client_info"]["android_client_info"]["package_name"] = "com.tim.karaoke.dev"
+              cs.append(dev)
+          json.dump(d, open(p, "w"))
+          PY
           fi
 
       # 簽章：有 secret 才還原 keystore；沒有就用 debug 簽章（只產生 artifact，不發 Release）
@@ -64,7 +85,9 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/Karaoke-v0.1.${{ github.run_number }}.apk"
+          git log -1 --format=%B | grep -v '^Co-Authored-By:' > out/notes.md
+          SUFFIX=""; [ "$DEV_BUILD" = "true" ] && SUFFIX="-dev"
+          cp app/build/outputs/apk/release/*.apk "out/Karaoke-v0.1.${{ github.run_number }}$SUFFIX.apk"
 
       # 建置證明：任何人都能用 gh attestation verify 驗證 APK 是哪個 commit、哪個 workflow 編出來的
       - name: Attest build provenance
@@ -82,9 +105,10 @@ jobs:
         if: env.HAS_SIGNING == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: karaoke-build-${{ github.run_number }}
+          tag_name: ${{ env.DEV_BUILD == 'true' && 'karaoke-dev-' || 'karaoke-build-' }}${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: 練歌 v0.1.${{ github.run_number }}
-          body: ${{ github.event.head_commit.message }}
+          name: ${{ env.DEV_BUILD == 'true' && '練歌 測試版 v0.1.' || '練歌 v0.1.' }}${{ github.run_number }}${{ env.DEV_BUILD == 'true' && '-dev' || '' }}
+          prerelease: ${{ env.DEV_BUILD == 'true' }}
+          body_path: out/notes.md
           files: out/*.apk
           make_latest: false

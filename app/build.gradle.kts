@@ -26,17 +26,23 @@ if (System.getenv("REQUIRE_SIGNING") == "true" && !hasSigning) {
 // App 內更新的來源 repo（owner/name）：CI 會自動帶 GITHUB_REPOSITORY，本機編譯可用 -PupdateRepo=owner/name
 val updateRepo = (project.findProperty("updateRepo") as String?) ?: System.getenv("GITHUB_REPOSITORY") ?: ""
 
+// 內部測試版：DEV_BUILD=true 時套件名加 .dev（可以和正式版裝在同一台手機）、App 內更新只看 karaoke-dev- 的版本
+val devBuild = System.getenv("DEV_BUILD") == "true"
+
 android {
     namespace = "com.tim.karaoke"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.tim.karaoke"
+        applicationId = if (devBuild) "com.tim.karaoke.dev" else "com.tim.karaoke"
         minSdk = 29
         targetSdk = 35
         versionCode = 100 + runNumber
-        versionName = "0.1.$runNumber"
+        versionName = "0.1.$runNumber" + if (devBuild) "-dev" else ""
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
+        buildConfigField("boolean", "DEV", devBuild.toString())
+        buildConfigField("String", "UPDATE_TAG_PREFIX", if (devBuild) "\"karaoke-dev-\"" else "\"karaoke-build-\"")
+        resValue("string", "app_label", if (devBuild) "練歌 測試版" else "動態歌詞＋練歌")
     }
 
     buildFeatures { buildConfig = true }
