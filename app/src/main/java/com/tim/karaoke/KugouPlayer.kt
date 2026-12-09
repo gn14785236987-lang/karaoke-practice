@@ -63,6 +63,7 @@ object KugouPlayer {
             if (hash.length != 32) continue
             val song = o.optString("songname")
             val singer = o.optString("singername")
+            if (song.contains("试听") || song.contains("試聽")) continue   // 「19秒试听版片段」之類的試聽片段，不是完整歌
             val key = LyricsFetcher.canonicalKey(song, singer)
             var score = 0
             if (key == want) score += 100
