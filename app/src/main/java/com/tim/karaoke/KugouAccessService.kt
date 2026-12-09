@@ -78,40 +78,42 @@ class KugouAccessService : AccessibilityService() {
     fun ensureSingAlong(toLeft: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
         var finished = false
         val finish = { ok: Boolean, msg: String -> if (!finished) { finished = true; h.post { done(ok, msg) } } }
-        h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 15_000)
+        h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 25_000)
         openPanel(0, toLeft, finish)
     }
 
     private fun panelSeek(root: AccessibilityNodeInfo) = all(root).firstOrNull { desc(it) == "声伴比例" || desc(it) == "聲伴比例" }
 
-    private fun openPanel(tries: Int, toLeft: Boolean, finish: (Boolean, String) -> Unit) {
+    /**
+     * 打開伴唱面板。實測（2026-12-09）：「伴唱」標籤／歌詞頁的「打开伴唱／关闭伴唱」按鈕有時是開關、有時會跳出面板，
+     * 所以點完一律檢查面板有沒有出來，沒出來就再點（最多 4 次）；面板出來後以面板裡的開關為準。
+     */
+    private fun openPanel(tries: Int, toLeft: Boolean, finish: (Boolean, String) -> Unit, clicks: Int = 0) {
         val root = kugouRoot()
         if (root == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish) }, 700)
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish, clicks) }, 700)
             else finish(false, "酷狗不在前景，沒辦法設定伴唱")
             return
         }
-        if (panelSeek(root) != null) { h.postDelayed({ setPanel(0, toLeft, finish) }, 300); return }
+        if (panelSeek(root) != null) { h.postDelayed({ setPanel(toLeft, finish, clicks) }, 300); return }
         val nodes = all(root)
-        val btn = nodes.firstOrNull { desc(it) == "伴唱" && it.isClickable }
-            ?: nodes.firstOrNull { desc(it).contains("伴唱") && !desc(it).contains("AI") && it.isVisibleToUser }
+        // 優先用歌詞頁的按鈕（描述會寫「打开伴唱／关闭伴唱」），其次是封面頁的「伴唱」標籤
+        val btn = nodes.firstOrNull { (desc(it) == "关闭伴唱" || desc(it) == "打开伴唱" || desc(it) == "开启伴唱") && it.isVisibleToUser }
+            ?: nodes.firstOrNull { desc(it) == "伴唱" && it.isClickable && it.isVisibleToUser }
         if (btn == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish) }, 700)
-            else finish(false, "酷狗播放頁找不到「伴唱」按鈕（可能不是播放頁或酷狗改版）")
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish, clicks) }, 700)
+            else finish(false, "酷狗播放頁找不到「伴唱」按鈕（可能不是播放頁、這首沒有伴唱資源，或酷狗改版）")
             return
         }
+        if (clicks >= 4) { finish(false, "點了 4 次「伴唱」都沒出現聲伴比例面板（最後狀態：${desc(btn)}）"); return }
         clickNode(btn)
-        h.postDelayed({ setPanel(0, toLeft, finish) }, 1200)
+        h.postDelayed({ openPanel(tries, toLeft, finish, clicks + 1) }, 1500)
     }
 
-    private fun setPanel(tries: Int, toLeft: Boolean, finish: (Boolean, String) -> Unit) {
+    private fun setPanel(toLeft: Boolean, finish: (Boolean, String) -> Unit, clicks: Int) {
         val root = kugouRoot()
         val seek = root?.let { panelSeek(it) }
-        if (root == null || seek == null) {
-            if (tries < 5) h.postDelayed({ setPanel(tries + 1, toLeft, finish) }, 600)
-            else finish(false, "點了「伴唱」但沒出現聲伴比例面板（可能需要酷狗超級 VIP）")
-            return
-        }
+        if (root == null || seek == null) { openPanel(0, toLeft, finish, clicks); return }
         val sw = all(root).firstOrNull { it.isCheckable && desc(it).contains("伴唱") }
         var swMsg = "伴唱開關找不到"
         if (sw != null) {
