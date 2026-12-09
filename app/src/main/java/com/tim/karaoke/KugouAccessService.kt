@@ -94,6 +94,24 @@ class KugouAccessService : AccessibilityService() {
 
     private var startedAt = 0L
 
+    /**
+     * 酷狗跳出購買畫面（實測 2026-12-09：數位專輯歌曲會跳出「数字专辑歌曲购买后可无限畅享」＋「立即购买」）→ 按返回關掉。
+     * 只按返回、絕不點購買。回傳 true＝看到並關掉了。
+     */
+    fun dismissPurchase(): Boolean {
+        // 購買畫面可能是另一個視窗（對話框），所以所有酷狗視窗都看
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try { windows?.forEach { w -> w.root?.let { if (it.packageName?.toString() == KUGOU) roots += it } } } catch (_: Exception) { }
+        kugouRoot()?.let { roots += it }
+        if (roots.isEmpty()) return false
+        val texts = roots.flatMap { all(it) }.map { (it.text?.toString() ?: "") + "|" + desc(it) }
+        // 只看購買畫面特有的字，避免把一般頁面的「購買 VIP」橫幅當成購買畫面
+        val hit = texts.any { it.contains("购买后可无限畅享") || it.contains("購買後可無限暢享") } ||
+            (texts.any { it.contains("立即购买") } && texts.any { it.contains("正在购买") })
+        if (hit) performGlobalAction(GLOBAL_ACTION_BACK)
+        return hit
+    }
+
     private fun panelSeek(root: AccessibilityNodeInfo) = all(root).firstOrNull { desc(it) == "声伴比例" || desc(it) == "聲伴比例" }
 
     /**
