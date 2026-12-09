@@ -165,8 +165,11 @@ object PlaylistImport {
     }
 
     /** 「A、B」「A, B」「A & B」「A 和 B」「A feat. B」→ 第一位 */
-    private fun firstArtist(a: String) =
-        a.split(Regex("""\s*(、|,|，|&| 和 | x | X |feat\.|ft\.)\s*""")).firstOrNull { it.isNotBlank() }?.trim() ?: a.trim()
+    private fun firstArtist(a0: String): String {
+        // 先去掉括號內的別名（「GX (鼓鼓 呂思緯、…)」「李佳薇 (Jess Lee)」），再取第一位
+        val a = a0.replace(Regex("""\s*[(（][^)）]*[)）]"""), "").trim().ifEmpty { a0.trim() }
+        return a.split(Regex("""\s*(、|,|，|&| 和 | x | X |feat\.|ft\.)\s*""")).firstOrNull { it.isNotBlank() }?.trim() ?: a
+    }
 
     /** YouTube 網頁裡 JS 字串的跳脫（\xNN、\\、\/ 等） */
     private fun jsUnescape(s: String): String {
