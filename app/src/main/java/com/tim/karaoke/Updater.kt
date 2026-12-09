@@ -19,7 +19,7 @@ import java.net.URL
  */
 object Updater {
     private val REPO = BuildConfig.UPDATE_REPO
-    private const val TAG_PREFIX = "karaoke-build-"
+    private val TAG_PREFIX = BuildConfig.UPDATE_TAG_PREFIX   // 正式版 karaoke-build-、內部測試版 karaoke-dev-
     const val PREF_TOKEN = "gh_token"
 
     class Release(val build: Int, val name: String, val notes: String, val assetApiUrl: String, val size: Long)
