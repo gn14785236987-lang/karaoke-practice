@@ -1150,6 +1150,7 @@ class CompanionActivity : Activity() {
         // 內部測試版：不用登入管理帳號也能測排隊錄歌（學好只存本機，沒有上傳權限就不會上傳）
         if (BuildConfig.DEV && Cloud.role != "owner" && Cloud.role != "admin") {
             action(adv, "［測試版］排隊錄歌") { listDialog() }
+            action(adv, "［測試版］歌單連結轉排隊錄歌") { importDialog() }
             action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
         }
 
@@ -1157,6 +1158,7 @@ class CompanionActivity : Activity() {
         if (Cloud.role == "owner" || Cloud.role == "admin") {
             label(pg, "管理（${Cloud.roleName(Cloud.role)}）")
             action(pg, "排隊錄歌（App 自己排歌單，學過的不播）") { listDialog() }
+            action(pg, "歌單連結轉排隊錄歌（KKBOX 風雲榜、Spotify、YouTube Music、Apple Music、酷狗）") { importDialog() }
             action(pg, "自動學旋律（跟著酷狗歌單，舊模式）") { autoLearnDialog() }
             action(pg, "酷狗自動切人聲（無障礙，選用）") { vocalHelperDialog() }
             action(pg, "願望清單排程錄製（模擬器）") { wishDialog() }
@@ -1720,12 +1722,59 @@ class CompanionActivity : Activity() {
         }
         .distinct()
 
-    private fun listDialog() {
+    /** 歌單連結（或 KKBOX 風雲榜）→ 讀出歌名清單 → 帶進排隊錄歌畫面讓你看過再開始 */
+    private fun importDialog() {
         val pad = dp(16)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        var dlg: AlertDialog? = null
+        fun load(src: String) {
+            dlg?.dismiss()
+            Toast.makeText(this, "讀取歌單中…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val r = PlaylistImport.fetch(src)
+                runOnUiThread {
+                    if (r.error != null || r.songs.isEmpty()) {
+                        appendLog("歌單匯入失敗：${r.error ?: "沒有歌"}（$src）")
+                        AlertDialog.Builder(this).setTitle("讀不到歌單").setMessage(r.error ?: "這個歌單沒有歌")
+                            .setPositiveButton("好", null).show()
+                    } else {
+                        appendLog("歌單匯入：${r.name}，${r.songs.size} 首")
+                        listDialog(PlaylistImport.toLines(r.songs), "${r.name}（${minOf(r.songs.size, 200)} 首）")
+                    }
+                }
+            }.start()
+        }
+        col.addView(TextView(this).apply { text = "KKBOX 風雲榜日榜（每天更新，各 50 首）"; setPadding(0, 0, 0, dp(4)) })
+        val grid = android.widget.GridLayout(this).apply { columnCount = 3 }
+        for ((name, cate) in PlaylistImport.KKBOX_CHARTS) grid.addView(Button(this).apply {
+            text = name; setOnClickListener { load("kkbox-chart:$cate") }
+        })
+        col.addView(grid)
+        val edit = android.widget.EditText(this).apply {
+            hint = "或貼上歌單連結"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        col.addView(edit)
+        col.addView(TextView(this).apply {
+            textSize = 12f
+            text = "支援：Spotify、YouTube Music、Apple Music 的公開歌單，酷狗歌單。KKBOX 一般歌單網站會擋自動讀取，目前只支援風雲榜。\n讀到後會先帶進排隊錄歌畫面，你看過、可以刪改，再按開始。"
+        })
+        val d = AlertDialog.Builder(this).setTitle("歌單連結轉排隊錄歌").setView(col)
+            .setPositiveButton("讀取連結", null).setNegativeButton("取消", null).show()
+        dlg = d
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val t = edit.text.toString().trim()
+            if (t.isEmpty()) Toast.makeText(this, "先貼上連結", Toast.LENGTH_SHORT).show() else load(t)
+        }
+    }
+
+    private fun listDialog(prefill: String? = null, source: String? = null) {
+        val pad = dp(16)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        if (source != null) col.addView(TextView(this).apply { text = "來源：$source"; textSize = 13f })
         val edit = android.widget.EditText(this).apply {
             hint = "一行一首：歌名 - 歌手\n例如：晴天 - 周杰倫"
-            setText(prefs.getString("queueList", ""))
+            setText(prefill ?: prefs.getString("queueList", ""))
             minLines = 6; maxLines = 12
             gravity = android.view.Gravity.TOP
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE

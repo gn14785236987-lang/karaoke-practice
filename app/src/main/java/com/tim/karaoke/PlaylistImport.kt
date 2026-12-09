@@ -1,0 +1,194 @@
+package com.tim.karaoke
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 歌單連結 → 「歌名 - 歌手」清單，給排隊錄歌用。只讀各平台公開、不用登入的網頁／資料。
+ *
+ * 實測（2026-12-09，電腦上抓）：
+ * - KKBOX 風雲榜日榜：kma.kkbox.com 的排行榜資料，華語 297、西洋 390、日語 308、韓語 314、台語 304、粵語 320，各 50 首
+ * - Spotify：open.spotify.com/embed/playlist/ID 網頁裡的 __NEXT_DATA__（大歌單可能只給前 50～100 首）
+ * - YouTube Music：music.youtube.com/playlist?list=ID 網頁裡的資料（只有第一頁，約 100 首）
+ * - Apple Music：music.apple.com/…/playlist/… 網頁裡的 serialized-server-data（約 100 首）
+ * - 酷狗：mobilecdn.kugou.com/api/v3/special/song?specialid=ID
+ * - KKBOX 一般歌單：網站有防機器人驗證，讀不到 → 明講，不硬闖
+ * 都不是官方公開 API，平台改版可能失效，失效時會回傳原因。
+ */
+object PlaylistImport {
+
+    class Result(val name: String, val songs: List<Pair<String, String>>, val error: String? = null)
+
+    /** KKBOX 風雲榜日榜分類 */
+    val KKBOX_CHARTS = linkedMapOf("華語" to 297, "西洋" to 390, "日語" to 308, "韓語" to 314, "台語" to 304, "粵語" to 320)
+
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    private const val MAX = 200
+
+    /** 在背景執行緒呼叫 */
+    fun fetch(input: String): Result = try {
+        val u = Regex("""https?://\S+""").find(input.trim())?.value ?: input.trim()
+        when {
+            u.startsWith("kkbox-chart:") -> kkboxChart(u.substringAfter(':').toInt())
+            "kma.kkbox.com" in u -> kkboxChart(Regex("""cate=(\d+)""").find(u)?.groupValues?.get(1)?.toInt() ?: 297)
+            "kkbox.com" in u -> Result("", emptyList(), "KKBOX 一般歌單的網頁有防機器人驗證，App 讀不到。可以改用上面的 KKBOX 風雲榜，或把同樣的歌單放到 Spotify／YouTube Music。")
+            "spotify.com" in u || "spotify.link" in u -> spotify(u)
+            "youtube.com" in u || "youtu.be" in u -> youtubeMusic(u)
+            "music.apple.com" in u -> apple(u)
+            "kugou.com" in u -> kugou(u)
+            else -> Result("", emptyList(), "看不懂這個連結。支援：KKBOX 風雲榜、Spotify、YouTube Music、Apple Music、酷狗歌單")
+        }
+    } catch (e: Exception) {
+        Result("", emptyList(), "讀取失敗：${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+    }
+
+    // ── KKBOX 風雲榜
+    private fun kkboxChart(cate: Int): Result {
+        val j = JSONObject(get("https://kma.kkbox.com/charts/api/v1/daily?category=$cate&lang=tc&limit=50&terr=tw&type=song").second)
+        val d = j.getJSONObject("data")
+        val arr = d.getJSONObject("charts").getJSONArray("song")
+        val out = (0 until arr.length()).map { arr.getJSONObject(it) }
+            .map { it.optString("song_name") to it.optString("artist_name") }
+        val catName = KKBOX_CHARTS.entries.firstOrNull { it.value == cate }?.key ?: "$cate"
+        return Result("KKBOX 風雲榜 $catName 日榜（${d.optString("date")}）", out)
+    }
+
+    // ── Spotify
+    private fun spotify(u0: String): Result {
+        var u = u0
+        if ("spotify.link" in u) u = get(u).first      // 短網址先轉成正式網址
+        val m = Regex("""/(playlist|album)/([A-Za-z0-9]+)""").find(u)
+            ?: return Result("", emptyList(), "這不是 Spotify 歌單或專輯連結")
+        val html = get("https://open.spotify.com/embed/${m.groupValues[1]}/${m.groupValues[2]}").second
+        val json = Regex("""<script id="__NEXT_DATA__" type="application/json">(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1) ?: return Result("", emptyList(), "Spotify 頁面格式變了，讀不到歌單")
+        val e = JSONObject(json).getJSONObject("props").getJSONObject("pageProps").getJSONObject("state")
+            .getJSONObject("data").getJSONObject("entity")
+        val tl = e.getJSONArray("trackList")
+        val out = (0 until tl.length()).map { tl.getJSONObject(it) }
+            .map { it.optString("title") to firstArtist(it.optString("subtitle")) }
+        return Result("Spotify：" + e.optString("name", e.optString("title")), out)
+    }
+
+    // ── YouTube Music（youtube.com 的 list= 也轉成 music.youtube.com）
+    private fun youtubeMusic(u: String): Result {
+        val id = Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(u)?.groupValues?.get(1)
+            ?: return Result("", emptyList(), "連結裡沒有歌單編號（list=…）")
+        val html = get("https://music.youtube.com/playlist?list=$id").second
+        val out = ArrayList<Pair<String, String>>()
+        var name = ""
+        for (m in Regex("""data: '(.*?)'\}\);""", RegexOption.DOT_MATCHES_ALL).findAll(html)) {
+            val j = try { JSONObject(jsUnescape(m.groupValues[1])) } catch (_: Exception) { continue }
+            walk(j) { o ->
+                o.optJSONObject("musicResponsiveListItemRenderer")?.let { r ->
+                    val cols = r.optJSONArray("flexColumns") ?: return@let
+                    fun col(i: Int): String {
+                        val runs = cols.optJSONObject(i)?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                            ?.optJSONObject("text")?.optJSONArray("runs") ?: return ""
+                        return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text") ?: "" }
+                    }
+                    val t = col(0); val a = col(1)
+                    if (t.isNotBlank()) out += t to firstArtist(a)
+                }
+                if (name.isEmpty()) o.optJSONObject("musicResponsiveHeaderRenderer")?.optJSONObject("title")
+                    ?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")?.let { name = it }
+            }
+        }
+        if (out.isEmpty()) return Result("", emptyList(), "YouTube Music 讀不到這個歌單（可能是私人歌單，或頁面格式變了）")
+        return Result("YouTube Music：$name", out.distinct())
+    }
+
+    // ── Apple Music
+    private fun apple(u: String): Result {
+        val html = get(u).second
+        val json = Regex("""<script[^>]*id="?serialized-server-data"?[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1) ?: return Result("", emptyList(), "Apple Music 頁面格式變了，讀不到歌單")
+        val out = ArrayList<Pair<String, String>>()
+        walk(org.json.JSONTokener(json).nextValue()) { o ->
+            if (o.optJSONObject("contentDescriptor")?.optString("kind") == "song" && o.has("title") && o.has("artistName"))
+                out += o.optString("title") to firstArtist(o.optString("artistName"))
+        }
+        val name = Regex("""<meta property="og:title" content="([^"]*)"""").find(html)?.groupValues?.get(1) ?: ""
+        if (out.isEmpty()) return Result("", emptyList(), "Apple Music 這個連結沒有歌（要貼歌單或專輯的連結）")
+        return Result("Apple Music：" + htmlUnescape(name), out.distinct())
+    }
+
+    // ── 酷狗（分享連結要轉到有 specialid 的網址）
+    private fun kugou(u: String): Result {
+        val (finalUrl, body) = get(u)
+        val id = Regex("""specialid[=":]+(\d+)""").find(finalUrl + "\n" + body)?.groupValues?.get(1)
+            ?: Regex("""/special/single/(\d+)""").find(finalUrl)?.groupValues?.get(1)
+            ?: return Result("", emptyList(), "這個酷狗連結找不到歌單編號。請把連結傳給開發者看格式（目前支援含 specialid 的歌單）")
+        val out = ArrayList<Pair<String, String>>()
+        for (page in 1..4) {
+            val d = JSONObject(get("http://mobilecdn.kugou.com/api/v3/special/song?specialid=$id&page=$page&pagesize=50&format=json").second)
+                .optJSONObject("data") ?: break
+            val info = d.optJSONArray("info") ?: break
+            for (i in 0 until info.length()) {
+                val fn = info.getJSONObject(i).optString("filename")      // 酷狗格式：「歌手 - 歌名」
+                val k = fn.indexOf(" - ")
+                if (k > 0) out += fn.substring(k + 3).trim() to firstArtist(fn.substring(0, k))
+            }
+            if (info.length() < 50) break
+        }
+        if (out.isEmpty()) return Result("", emptyList(), "酷狗歌單是空的或讀不到")
+        return Result("酷狗歌單 $id", out)
+    }
+
+    // ── 共用
+    /** 回傳（最後的網址, 內容）；自己跟轉址（http↔https 也跟） */
+    private fun get(url0: String): Pair<String, String> {
+        var url = url0
+        repeat(6) {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,en;q=0.8")
+            try {
+                val code = c.responseCode
+                if (code in 300..399) { url = URL(URL(url), c.getHeaderField("Location")).toString(); return@repeat }
+                if (code !in 200..299) throw java.io.IOException("網站回應 $code")
+                return url to c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } finally { c.disconnect() }
+        }
+        throw java.io.IOException("轉址太多次")
+    }
+
+    private fun walk(o: Any?, f: (JSONObject) -> Unit) {
+        when (o) {
+            is JSONObject -> { f(o); val ks = o.keys(); while (ks.hasNext()) walk(o.opt(ks.next()), f) }
+            is JSONArray -> for (i in 0 until o.length()) walk(o.opt(i), f)
+        }
+    }
+
+    /** 「A、B」「A, B」「A & B」「A 和 B」「A feat. B」→ 第一位 */
+    private fun firstArtist(a: String) =
+        a.split(Regex("""\s*(、|,|，|&| 和 | x | X |feat\.|ft\.)\s*""")).firstOrNull { it.isNotBlank() }?.trim() ?: a.trim()
+
+    /** YouTube 網頁裡 JS 字串的跳脫（\xNN、\\、\/ 等） */
+    private fun jsUnescape(s: String): String {
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                val n = s[i + 1]
+                if (n == 'x' && i + 3 < s.length) { sb.append(s.substring(i + 2, i + 4).toInt(16).toChar()); i += 4; continue }
+                sb.append(n); i += 2; continue
+            }
+            sb.append(c); i++
+        }
+        return sb.toString()
+    }
+
+    private fun htmlUnescape(s: String) = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">")
+
+    /** 轉成排隊錄歌清單的文字（一行一首：歌名 - 歌手），最多 200 首 */
+    fun toLines(songs: List<Pair<String, String>>) =
+        songs.take(MAX).joinToString("\n") { (t, a) -> if (a.isBlank()) t else "$t - $a" }
+
+}
