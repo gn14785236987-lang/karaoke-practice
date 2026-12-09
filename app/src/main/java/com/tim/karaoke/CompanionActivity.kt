@@ -1382,7 +1382,7 @@ class CompanionActivity : Activity() {
                 appendLog("願望清單排程開始（%02d:00–%02d:00）".format(wishStart, wishEnd))
             }
             if (listMode) {
-                listIdx = 0; listCur = null; listTarget = ""; listBusy = false
+                listIdx = 0; listCur = null; listTarget = ""; listBusy = false; listPlayedAt = 0
                 onSaved = { k, ok, msg ->
                     val c = listCur
                     if (c != null && k == listTarget) {
@@ -1928,7 +1928,7 @@ class CompanionActivity : Activity() {
 
     private fun stopAuto(reason: String) {
         wishMode = false; curWish = null; onSaved = null
-        listMode = false; listCur = null; listTarget = ""; callSeq++; calling = false
+        listMode = false; listCur = null; listTarget = ""; listPlayedAt = 0; callSeq++; calling = false
         wishIdle = false; stopWishWatch()
         if (Learner.key.isNotEmpty()) saveCurrent(quiet = true)
         Learner.idle()
