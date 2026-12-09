@@ -1651,6 +1651,7 @@ class CompanionActivity : Activity() {
                             if (seq != callSeq) return@ensureSingAlong
                             appendLog("$label：" + (if (ok) "" else "⚠ ") + msg)
                             calling = false
+                            if (msg.startsWith(KugouAccessService.NO_ACCOMP) && listMode) skipNoAccomp(h)
                             backToFront()
                         }
                     } else calling = false
@@ -1802,6 +1803,22 @@ class CompanionActivity : Activity() {
                 } }
             }
         }.start()
+    }
+
+    /**
+     * 酷狗說這首「暂无伴唱资源」：記到 companion/no_accomp.txt，本輪跳過不錄。
+     * 不永久排除（Tim：可能是歌太新，之後會補），下次排隊會再試。
+     */
+    private fun skipNoAccomp(h: KugouPlayer.Hit) {
+        try {
+            val f = java.io.File(filesDir, "companion/no_accomp.txt").apply { parentFile?.mkdirs() }
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            f.appendText("$day\t${h.fileName}\n")
+        } catch (_: Exception) { }
+        appendLog("排隊：${h.fileName} 酷狗沒有伴唱資源，已記錄，本輪跳過")
+        try { MediaState.controller?.transportControls?.pause() } catch (_: Throwable) { }
+        Learner.idle(); pitchView.clearPoints()
+        listCur = null; listTarget = ""; listPlayedAt = 0
     }
 
     /** 每秒一次：排隊模式下取代一般的自動學旋律判斷 */

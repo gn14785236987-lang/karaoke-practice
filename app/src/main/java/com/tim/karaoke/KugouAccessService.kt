@@ -25,6 +25,8 @@ class KugouAccessService : AccessibilityService() {
 
     companion object {
         const val KUGOU = "com.kugou.android"
+        /** ensureSingAlong 的訊息以這個開頭＝酷狗跳出「暂无伴唱资源」 */
+        const val NO_ACCOMP = "酷狗沒有這首的伴唱資源"
         @Volatile var inst: KugouAccessService? = null
 
         fun enabled(ctx: Context): Boolean {
@@ -38,7 +40,14 @@ class KugouAccessService : AccessibilityService() {
     override fun onServiceConnected() { inst = this }
     override fun onDestroy() { if (inst === this) inst = null; super.onDestroy() }
     override fun onUnbind(intent: android.content.Intent?): Boolean { if (inst === this) inst = null; return super.onUnbind(intent) }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { }
+    @Volatile private var noAccompAt = 0L
+
+    /** 酷狗的提示（Toast）會以通知事件送來：看到「暂无伴唱资源」就記下時間 */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
+        val t = event.text.joinToString("")
+        if (t.contains("暂无伴唱") || t.contains("暫無伴唱") || t.contains("无伴唱资源")) noAccompAt = android.os.SystemClock.elapsedRealtime()
+    }
     override fun onInterrupt() { }
 
     private fun kugouRoot(): AccessibilityNodeInfo? {
@@ -79,8 +88,11 @@ class KugouAccessService : AccessibilityService() {
         var finished = false
         val finish = { ok: Boolean, msg: String -> if (!finished) { finished = true; h.post { done(ok, msg) } } }
         h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 25_000)
+        startedAt = android.os.SystemClock.elapsedRealtime()
         openPanel(0, toLeft, finish)
     }
+
+    private var startedAt = 0L
 
     private fun panelSeek(root: AccessibilityNodeInfo) = all(root).firstOrNull { desc(it) == "声伴比例" || desc(it) == "聲伴比例" }
 
@@ -96,6 +108,7 @@ class KugouAccessService : AccessibilityService() {
             return
         }
         if (panelSeek(root) != null) { h.postDelayed({ setPanel(toLeft, finish, clicks) }, 300); return }
+        if (noAccompAt > startedAt) { finish(false, "$NO_ACCOMP（酷狗提示「暂无伴唱资源」）"); return }
         val nodes = all(root)
         // 優先用歌詞頁的按鈕（描述會寫「打开伴唱／关闭伴唱」），其次是封面頁的「伴唱」標籤
         val btn = nodes.firstOrNull { (desc(it) == "关闭伴唱" || desc(it) == "打开伴唱" || desc(it) == "开启伴唱") && it.isVisibleToUser }
