@@ -18,7 +18,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  * 實測（2026-12-09，酷狗 20.8.8，模擬器）：
  * - 播放頁有「伴唱」標籤（content-desc「伴唱」）或按鈕（「关闭伴唱」），點了會開啟伴唱並跳出面板
  * - 面板裡有開關（content-desc「伴唱」，可勾選）和 SeekBar（content-desc「声伴比例」，標示左「人声」、右「伴奏」）
- * - Tim 實測（2026-12-09）：要只剩人聲、收不到伴奏，滑桿要拉到「最右邊」；拉在左邊還是會收到伴奏聲
+ * - Tim 確認（2026-12-09）：純人聲＝滑桿拖到最左邊（人声端）、藍色那條完全消失；只差一點、還看得到藍色就會收到伴奏聲
  * resource-id 是混淆過的、每版會變，所以只靠文字描述找。酷狗改版可能失效，失效時會在事件記錄寫原因。
  */
 class KugouAccessService : AccessibilityService() {
@@ -72,43 +72,43 @@ class KugouAccessService : AccessibilityService() {
 
 
     /**
-     * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拉到最右邊（toRight=true，學旋律用：只剩人聲）或最左邊，最後關掉面板。
+     * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拖到最左邊（toLeft=true，學旋律用：純人聲）或最右邊，最後關掉面板。
      * 結果（給事件記錄看的一句話）用 done 回傳；一定會回傳一次。
      */
-    fun ensureSingAlong(toRight: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
+    fun ensureSingAlong(toLeft: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
         var finished = false
         val finish = { ok: Boolean, msg: String -> if (!finished) { finished = true; h.post { done(ok, msg) } } }
         h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 15_000)
-        openPanel(0, toRight, finish)
+        openPanel(0, toLeft, finish)
     }
 
     private fun panelSeek(root: AccessibilityNodeInfo) = all(root).firstOrNull { desc(it) == "声伴比例" || desc(it) == "聲伴比例" }
 
-    private fun openPanel(tries: Int, toRight: Boolean, finish: (Boolean, String) -> Unit) {
+    private fun openPanel(tries: Int, toLeft: Boolean, finish: (Boolean, String) -> Unit) {
         val root = kugouRoot()
         if (root == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toRight, finish) }, 700)
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish) }, 700)
             else finish(false, "酷狗不在前景，沒辦法設定伴唱")
             return
         }
-        if (panelSeek(root) != null) { h.postDelayed({ setPanel(0, toRight, finish) }, 300); return }
+        if (panelSeek(root) != null) { h.postDelayed({ setPanel(0, toLeft, finish) }, 300); return }
         val nodes = all(root)
         val btn = nodes.firstOrNull { desc(it) == "伴唱" && it.isClickable }
             ?: nodes.firstOrNull { desc(it).contains("伴唱") && !desc(it).contains("AI") && it.isVisibleToUser }
         if (btn == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toRight, finish) }, 700)
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toLeft, finish) }, 700)
             else finish(false, "酷狗播放頁找不到「伴唱」按鈕（可能不是播放頁或酷狗改版）")
             return
         }
         clickNode(btn)
-        h.postDelayed({ setPanel(0, toRight, finish) }, 1200)
+        h.postDelayed({ setPanel(0, toLeft, finish) }, 1200)
     }
 
-    private fun setPanel(tries: Int, toRight: Boolean, finish: (Boolean, String) -> Unit) {
+    private fun setPanel(tries: Int, toLeft: Boolean, finish: (Boolean, String) -> Unit) {
         val root = kugouRoot()
         val seek = root?.let { panelSeek(it) }
         if (root == null || seek == null) {
-            if (tries < 5) h.postDelayed({ setPanel(tries + 1, toRight, finish) }, 600)
+            if (tries < 5) h.postDelayed({ setPanel(tries + 1, toLeft, finish) }, 600)
             else finish(false, "點了「伴唱」但沒出現聲伴比例面板（可能需要酷狗超級 VIP）")
             return
         }
@@ -120,22 +120,23 @@ class KugouAccessService : AccessibilityService() {
         val ri = seek.rangeInfo
         val before = ri?.current
         // 實測：這個滑桿不接受無障礙的「設定數值」，用點的又會點到右下角浮著的廣告紅包 →
-        // 改用拖曳：從滑桿另一端（避開廣告）按下，一路拖到目標端
-        dragTo(seek, toRight)
+        // 改用拖曳：從滑桿中間按下，一路拖過目標端（拖到最左邊時藍色會完全消失）
+        dragTo(seek, toLeft)
         h.postDelayed({
             val after = kugouRoot()?.let { panelSeek(it) }?.rangeInfo
             val range = if (ri != null) "（範圍 ${ri.min}～${ri.max}）" else "（讀不到滑桿數值）"
-            val ok = after != null && after.current == (if (toRight) after.max else after.min)
-            val msg = "$swMsg，声伴比例 ${before ?: "?"}→${after?.current ?: "?"}$range" + if (toRight) "，目標最右邊（只留人聲）" else "，目標最左邊"
+            val ok = after != null && after.current == (if (toLeft) after.min else after.max)
+            val msg = "$swMsg，声伴比例 ${before ?: "?"}→${after?.current ?: "?"}$range" + if (toLeft) "，目標最左邊（純人聲）" else "，目標最右邊"
             performGlobalAction(GLOBAL_ACTION_BACK)      // 關掉面板
             finish(ok || ri == null, msg)
         }, 1500)
     }
 
-    private fun dragTo(seek: AccessibilityNodeInfo, toRight: Boolean) {
+    private fun dragTo(seek: AccessibilityNodeInfo, toLeft: Boolean) {
         val b = Rect(); seek.getBoundsInScreen(b)
         val y = b.exactCenterY()
-        val (x0, x1) = if (toRight) (b.left + 6f) to (b.right - 2f) else (b.exactCenterX()) to (b.left + 2f)
+        // 往左：從中間拖到超過左端一點（確保到底）；往右：從左端拖到右端（避開右下角的廣告紅包）
+        val (x0, x1) = if (toLeft) b.exactCenterX() to maxOf(0f, b.left - 20f) else (b.left + 6f) to (b.right - 2f)
         val path = Path().apply { moveTo(x0, y); lineTo(x1, y) }
         dispatchGesture(GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 600)).build(), null, null)

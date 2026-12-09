@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">動態歌詞＋練歌</string>
     <string name="kugou_access_label">練歌：酷狗自動切人聲</string>
-    <string name="kugou_access_desc">選用。練歌 App 叫酷狗播歌時，自動幫你打開酷狗的「伴唱」，並把聲伴比例拉到最右邊、只留人聲（學旋律最準）。只讀取酷狗播放頁上的按鈕，不讀其他 App、不收集任何資料。酷狗改版可能失效。</string>
+    <string name="kugou_access_desc">選用。練歌 App 叫酷狗播歌時，自動幫你打開酷狗的「伴唱」，並把聲伴比例拖到最左邊、只留人聲（學旋律最準）。只讀取酷狗播放頁上的按鈕，不讀其他 App、不收集任何資料。酷狗改版可能失效。</string>
 </resources>

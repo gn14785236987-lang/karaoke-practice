@@ -1647,7 +1647,7 @@ class CompanionActivity : Activity() {
                     if (!MediaState.playing) try { MediaState.controller?.transportControls?.play() } catch (_: Throwable) { }
                     val svc = KugouAccessService.inst
                     if (helper && svc != null) {
-                        svc.ensureSingAlong(toRight = true) { ok, msg ->
+                        svc.ensureSingAlong(toLeft = true) { ok, msg ->
                             if (seq != callSeq) return@ensureSingAlong
                             appendLog("$label：" + (if (ok) "" else "⚠ ") + msg)
                             calling = false
@@ -1683,7 +1683,7 @@ class CompanionActivity : Activity() {
             .setView(LinearLayout(this).apply { setPadding(dp(20), 0, dp(20), 0); addView(cb) })
             .setMessage(
                 "酷狗完全重開後，伴唱會變回關閉。打開這個功能後，「排隊錄歌」和「願望清單排程」叫酷狗播歌時，" +
-                "會自動點開酷狗的「伴唱」，把聲伴比例拉到最右邊（只留人聲），再切回練歌畫面。\n\n" +
+                "會自動點開酷狗的「伴唱」，把聲伴比例拖到最左邊（人声端，藍色完全消失＝純人聲），再切回練歌畫面。\n\n" +
                 "需要到系統設定 → 無障礙 → 「練歌：酷狗自動切人聲」打開。只讀取酷狗播放頁上的按鈕，不讀其他 App。\n" +
                 "酷狗改版可能失效，結果會寫在事件記錄。伴唱是酷狗超級 VIP 功能。\n\n" +
                 "目前：" + if (on) "無障礙已開啟" else "無障礙未開啟"
