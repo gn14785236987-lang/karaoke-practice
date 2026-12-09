@@ -85,7 +85,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          git log -1 --format=%B > out/notes.md
+          git log -1 --format=%B | grep -v '^Co-Authored-By:' > out/notes.md
           SUFFIX=""; [ "$DEV_BUILD" = "true" ] && SUFFIX="-dev"
           cp app/build/outputs/apk/release/*.apk "out/Karaoke-v0.1.${{ github.run_number }}$SUFFIX.apk"
 

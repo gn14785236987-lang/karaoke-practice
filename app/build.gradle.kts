@@ -40,6 +40,7 @@ android {
         versionCode = 100 + runNumber
         versionName = "0.1.$runNumber" + if (devBuild) "-dev" else ""
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
+        buildConfigField("boolean", "DEV", devBuild.toString())
         buildConfigField("String", "UPDATE_TAG_PREFIX", if (devBuild) "\"karaoke-dev-\"" else "\"karaoke-build-\"")
         resValue("string", "app_label", if (devBuild) "練歌 測試版" else "動態歌詞＋練歌")
     }

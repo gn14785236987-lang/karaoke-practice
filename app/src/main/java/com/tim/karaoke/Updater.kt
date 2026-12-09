@@ -42,7 +42,7 @@ object Updater {
     fun currentBuild(ctx: Context): Long = try {
         val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
         // Release tags use the final component of versionName (e.g. 0.1.18).
-        pi.versionName.orEmpty().substringAfterLast('.').toLongOrNull() ?: 0L
+        pi.versionName.orEmpty().removeSuffix("-dev").substringAfterLast('.').toLongOrNull() ?: 0L   // 測試版是 0.1.N-dev
     } catch (_: Exception) {
         0L
     }

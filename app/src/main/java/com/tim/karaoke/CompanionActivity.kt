@@ -1147,11 +1147,18 @@ class CompanionActivity : Activity() {
         })
         action(adv, "切換這首的歌手男／女聲") { toggleVoice() }
         action(adv, "已學歌曲／匯出匯入") { startActivity(Intent(this, LearnedActivity::class.java)) }
+        // 內部測試版：不用登入管理帳號也能測排隊錄歌（學好只存本機，沒有上傳權限就不會上傳）
+        if (BuildConfig.DEV && Cloud.role != "owner" && Cloud.role != "admin") {
+            action(adv, "［測試版］排隊錄歌") { listDialog() }
+            action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
+        }
 
         // ── 管理（只有擁有者／管理員看得到）
         if (Cloud.role == "owner" || Cloud.role == "admin") {
             label(pg, "管理（${Cloud.roleName(Cloud.role)}）")
-            action(pg, "自動學旋律（整個歌單）") { autoLearnDialog() }
+            action(pg, "排隊錄歌（App 自己排歌單，學過的不播）") { listDialog() }
+            action(pg, "自動學旋律（跟著酷狗歌單，舊模式）") { autoLearnDialog() }
+            action(pg, "酷狗自動切人聲（無障礙，選用）") { vocalHelperDialog() }
             action(pg, "願望清單排程錄製（模擬器）") { wishDialog() }
             action(pg, "學旋律比對測試" + if (learnTest) "（開啟中）" else "") { testDialog() }
             pg.addView(android.widget.Switch(this).apply {
