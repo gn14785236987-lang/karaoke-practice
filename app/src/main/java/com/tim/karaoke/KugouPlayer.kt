@@ -70,7 +70,8 @@ object KugouPlayer {
             else continue
             if (!wantBad && BAD.containsMatchIn(o.optString("filename") + song)) score -= 60  // DJ、倍速、演唱會版
             if (o.optInt("privilege") >= 8) score += 5
-            if (o.optInt("pay_type") == 2) score -= 80   // 要另外買數位專輯的版本排後面，有別的版本就用別的
+            // 要另外買數位專輯的版本排後面：同一位歌手有別的版本就用別的；但不能因此換成別的歌手的同名歌（扣分要小於 100-40）
+            if (o.optInt("pay_type") == 2) score -= 30
             score -= i   // 搜尋排序越前面越好
             if (score > bestScore) {
                 bestScore = score
