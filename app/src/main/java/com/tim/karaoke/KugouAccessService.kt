@@ -18,7 +18,8 @@ import android.view.accessibility.AccessibilityNodeInfo
  *
  * 實測（2026-12-09，酷狗 20.8.8，模擬器）：
  * - 播放頁有「伴唱」標籤（content-desc「伴唱」）或按鈕（「关闭伴唱」），點了會開啟伴唱並跳出面板
- * - 面板裡有開關（content-desc「伴唱」，可勾選）和 SeekBar（content-desc「声伴比例」，左＝人声、右＝伴奏）
+ * - 面板裡有開關（content-desc「伴唱」，可勾選）和 SeekBar（content-desc「声伴比例」，標示左「人声」、右「伴奏」）
+ * - Tim 實測（2026-12-09）：要只剩人聲、收不到伴奏，滑桿要拉到「最右邊」；拉在左邊還是會收到伴奏聲
  * resource-id 是混淆過的、每版會變，所以只靠文字描述找。酷狗改版可能失效，失效時會在事件記錄寫原因。
  */
 class KugouAccessService : AccessibilityService() {
@@ -77,43 +78,43 @@ class KugouAccessService : AccessibilityService() {
     }
 
     /**
-     * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拉到人聲（vocal=true）或伴奏端，最後關掉面板。
+     * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拉到最右邊（toRight=true，學旋律用：只剩人聲）或最左邊，最後關掉面板。
      * 結果（給事件記錄看的一句話）用 done 回傳；一定會回傳一次。
      */
-    fun ensureSingAlong(vocal: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
+    fun ensureSingAlong(toRight: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
         var finished = false
         val finish = { ok: Boolean, msg: String -> if (!finished) { finished = true; h.post { done(ok, msg) } } }
         h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 15_000)
-        openPanel(0, vocal, finish)
+        openPanel(0, toRight, finish)
     }
 
     private fun panelSeek(root: AccessibilityNodeInfo) = all(root).firstOrNull { desc(it) == "声伴比例" || desc(it) == "聲伴比例" }
 
-    private fun openPanel(tries: Int, vocal: Boolean, finish: (Boolean, String) -> Unit) {
+    private fun openPanel(tries: Int, toRight: Boolean, finish: (Boolean, String) -> Unit) {
         val root = kugouRoot()
         if (root == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, vocal, finish) }, 700)
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toRight, finish) }, 700)
             else finish(false, "酷狗不在前景，沒辦法設定伴唱")
             return
         }
-        if (panelSeek(root) != null) { h.postDelayed({ setPanel(0, vocal, finish) }, 300); return }
+        if (panelSeek(root) != null) { h.postDelayed({ setPanel(0, toRight, finish) }, 300); return }
         val nodes = all(root)
         val btn = nodes.firstOrNull { desc(it) == "伴唱" && it.isClickable }
             ?: nodes.firstOrNull { desc(it).contains("伴唱") && !desc(it).contains("AI") && it.isVisibleToUser }
         if (btn == null) {
-            if (tries < 8) h.postDelayed({ openPanel(tries + 1, vocal, finish) }, 700)
+            if (tries < 8) h.postDelayed({ openPanel(tries + 1, toRight, finish) }, 700)
             else finish(false, "酷狗播放頁找不到「伴唱」按鈕（可能不是播放頁或酷狗改版）")
             return
         }
         clickNode(btn)
-        h.postDelayed({ setPanel(0, vocal, finish) }, 1200)
+        h.postDelayed({ setPanel(0, toRight, finish) }, 1200)
     }
 
-    private fun setPanel(tries: Int, vocal: Boolean, finish: (Boolean, String) -> Unit) {
+    private fun setPanel(tries: Int, toRight: Boolean, finish: (Boolean, String) -> Unit) {
         val root = kugouRoot()
         val seek = root?.let { panelSeek(it) }
         if (root == null || seek == null) {
-            if (tries < 5) h.postDelayed({ setPanel(tries + 1, vocal, finish) }, 600)
+            if (tries < 5) h.postDelayed({ setPanel(tries + 1, toRight, finish) }, 600)
             else finish(false, "點了「伴唱」但沒出現聲伴比例面板（可能需要酷狗超級 VIP）")
             return
         }
@@ -125,24 +126,24 @@ class KugouAccessService : AccessibilityService() {
         val ri = seek.rangeInfo
         val before = ri?.current
         if (ri != null) {
-            val want = if (vocal) ri.min else ri.max
+            val want = if (toRight) ri.max else ri.min
             if (ri.current != want) {
                 val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, want) }
-                if (!seek.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) tapEnd(seek, vocal)
+                if (!seek.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) tapEnd(seek, toRight)
             }
-        } else tapEnd(seek, vocal)
+        } else tapEnd(seek, toRight)
         h.postDelayed({
             val after = kugouRoot()?.let { panelSeek(it) }?.rangeInfo
             val range = if (ri != null) "（範圍 ${ri.min.toInt()}～${ri.max.toInt()}）" else "（讀不到滑桿數值，改用點擊）"
-            val ok = after != null && after.current == (if (vocal) after.min else after.max)
-            val msg = "$swMsg，声伴比例 ${before?.toInt() ?: "?"}→${after?.current?.toInt() ?: "?"}$range" + if (vocal) "，目標人聲端" else "，目標伴奏端"
+            val ok = after != null && after.current == (if (toRight) after.max else after.min)
+            val msg = "$swMsg，声伴比例 ${before?.toInt() ?: "?"}→${after?.current?.toInt() ?: "?"}$range" + if (toRight) "，目標最右邊（只留人聲）" else "，目標最左邊"
             performGlobalAction(GLOBAL_ACTION_BACK)      // 關掉面板
             finish(ok || ri == null, msg)
         }, 800)
     }
 
-    private fun tapEnd(seek: AccessibilityNodeInfo, vocal: Boolean) {
+    private fun tapEnd(seek: AccessibilityNodeInfo, toRight: Boolean) {
         val b = Rect(); seek.getBoundsInScreen(b)
-        tap(if (vocal) b.left + 10f else b.right - 10f, b.exactCenterY())
+        tap(if (toRight) b.right - 10f else b.left + 10f, b.exactCenterY())
     }
 }
