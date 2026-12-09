@@ -25,7 +25,8 @@ object KugouPlayer {
     /** 在背景執行緒呼叫。連不上酷狗曲庫會重試 3 次（每次隔 2 秒），和「真的沒有這首」分開記錄 */
     fun find(title: String, artist: String): Hit? {
         val want = LyricsFetcher.canonicalKey(title, artist)
-        val kw = URLEncoder.encode(if (artist.isNotBlank()) "$title $artist" else title, "UTF-8")
+        // 空白要編成 %20：酷狗搜尋把「+」當成字面，會搜到一堆標題含「Shape Of You Ed Sheeran」的翻唱，正版反而不在前 20 筆
+        val kw = URLEncoder.encode(if (artist.isNotBlank()) "$title $artist" else title, "UTF-8").replace("+", "%20")
         var info: org.json.JSONArray? = null
         for (attempt in 1..3) {
             val json = LyricsFetcher.httpGetPublic("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=$kw&page=1&pagesize=20")
