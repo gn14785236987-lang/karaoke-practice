@@ -27,6 +27,7 @@ import kotlin.math.hypot
 /**
  * 桌面懸浮歌詞窗：雙行（目前句高亮 + 下一句）。
  * 點一下 → 展開控制列（進度條、上一首/播放/下一首、歌詞偏移、換詞、鎖定）；
+ * 控制列開著時再點歌詞 → 開啟播放 App（像點通知列的播放器通知）；
  * 拖曳 → 移動位置；鎖定 → 觸控穿透（從通知列或 App 解鎖）。
  */
 @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
@@ -282,6 +283,11 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
                         } else {
                             v.performClick()
                             if (micHintShown) restartMic()   // 收音停了：點一下懸浮窗就重開
+                            else if (controls.visibility == View.VISIBLE && e.y < controls.top) {
+                                // 選單開著時再點歌詞（控制列以上）→ 開啟播放 App，像點通知一樣
+                                setControlsVisible(false)
+                                if (!svc.openPlayerApp()) android.widget.Toast.makeText(ctx, "開不了播放 App（沒有偵測到播放器）", android.widget.Toast.LENGTH_SHORT).show()
+                            }
                             else setControlsVisible(controls.visibility != View.VISIBLE)
                         }
                     }

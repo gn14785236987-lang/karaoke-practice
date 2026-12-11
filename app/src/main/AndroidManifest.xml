@@ -13,6 +13,11 @@
 
     <queries>
         <package android:name="com.kugou.android" />
+        <!-- 懸浮歌詞「再點一次開啟播放 App」的備援：查得到各播放器的啟動畫面 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="kugou" />

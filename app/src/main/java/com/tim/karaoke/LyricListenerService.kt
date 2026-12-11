@@ -504,6 +504,47 @@ class LyricListenerService : NotificationListenerService(),
         try { controller?.transportControls?.skipToNext() } catch (_: Throwable) { }
     }
 
+    /**
+     * 開啟目前播放的 App（像點通知列上播放器的通知）。
+     * 優先用播放器通知本身的點擊動作，其次 MediaSession 的 sessionActivity，最後直接開該 App。
+     * 懸浮窗權限屬於「可從背景開啟畫面」的豁免；Android 14+ 送 PendingIntent 時要明確選擇使用這個豁免。
+     */
+    fun openPlayerApp(): Boolean {
+        val c = controller
+        val pkg = c?.packageName ?: MediaState.notifPkg
+        if (pkg.isBlank()) { log("開啟播放 App：目前沒有播放器"); return false }
+        val opts = if (android.os.Build.VERSION.SDK_INT >= 34)
+            android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+        else null
+        fun sendPi(pi: PendingIntent?, how: String): Boolean {
+            if (pi == null) return false
+            return try {
+                pi.send(this, 0, null, null, null, null, opts)
+                log("開啟播放 App：$how ($pkg)"); true
+            } catch (t: Throwable) { log("開啟播放 App：$how 失敗 ${t.javaClass.simpleName}"); false }
+        }
+        // 1. 播放器通知的點擊動作（有媒體工作階段的那則優先）
+        val notif = try {
+            activeNotifications?.filter { it.packageName == pkg && it.notification.contentIntent != null }
+                ?.sortedByDescending {
+                    (if (it.notification.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) 2 else 0) +
+                        (if ((it.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) 1 else 0)
+                }?.firstOrNull()
+        } catch (_: Throwable) { null }
+        if (sendPi(notif?.notification?.contentIntent, "通知點擊動作")) return true
+        // 2. MediaSession 指定的畫面
+        if (sendPi(try { c?.sessionActivity } catch (_: Throwable) { null }, "sessionActivity")) return true
+        // 3. 直接開 App（已在背景就帶回前景）
+        return try {
+            val i = packageManager.getLaunchIntentForPackage(pkg) ?: run { log("開啟播放 App：找不到 $pkg 的啟動畫面"); return false }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(i)
+            log("開啟播放 App：啟動畫面 ($pkg)"); true
+        } catch (t: Throwable) { log("開啟播放 App：啟動失敗 ${t.javaClass.simpleName}"); false }
+    }
+
     fun displayTitle(): String {
         val s = if (artist.isNotBlank()) "$title - $artist" else title
         return if (cfg.s2t) ChineseConverter.convert(s) else s
