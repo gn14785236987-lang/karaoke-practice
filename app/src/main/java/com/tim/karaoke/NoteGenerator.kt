@@ -189,6 +189,13 @@ object NoteGenerator {
         val hzL = FloatArray(size) { -1f }    // 寬鬆門檻（0.45）
         val dL = FloatArray(size) { 1f }
         val peak = FloatArray(size) { Float.NaN }   // 分析窗內最大振幅（看有沒有削波，1.0 = 滿格）
+        /** v3 用：每格 CMND < 0.45 的局部谷（最多 V 個），週期由短到長；有存才能用 v3 */
+        var hasValleys = false
+        val vN = ByteArray(size)
+        val vLag = ShortArray(size * V)
+        val vQ = FloatArray(size * V)
+        val vMidi = FloatArray(size * V)
+        companion object { const val V = 6 }
     }
 
     /** v1：跟正式錄製完全相同的判斷（音量 ≥ 0.01、嚴格門檻、信心 ≥ 0.6） */
@@ -312,11 +319,17 @@ object NoteGenerator {
     fun encodeRaw(r: RawTrack): ByteArray {
         val bos = java.io.ByteArrayOutputStream()
         java.io.DataOutputStream(java.util.zip.GZIPOutputStream(bos)).use { out ->
-            out.writeInt(-2)          // 格式版本 2：每格 6 個 float（多了 peak）；版本 1 開頭直接是格數
+            // 格式版本 3：每格 6 個 float＋v3 局部谷；版本 2：每格 6 個 float（多了 peak）；版本 1 開頭直接是格數
+            out.writeInt(if (r.hasValleys) -3 else -2)
             out.writeInt(r.size)
             for (i in 0 until r.size) {
                 out.writeFloat(r.rms[i]); out.writeFloat(r.hzS[i]); out.writeFloat(r.dS[i]); out.writeFloat(r.hzL[i]); out.writeFloat(r.dL[i])
                 out.writeFloat(r.peak[i])
+                if (r.hasValleys) {
+                    val n = r.vN[i].toInt()
+                    out.writeByte(n)
+                    for (k in i * RawTrack.V until i * RawTrack.V + n) { out.writeShort(r.vLag[k].toInt()); out.writeFloat(r.vQ[k]); out.writeFloat(r.vMidi[k]) }
+                }
             }
         }
         return bos.toByteArray()
@@ -325,13 +338,21 @@ object NoteGenerator {
     fun decodeRaw(b: ByteArray): RawTrack =
         java.io.DataInputStream(java.util.zip.GZIPInputStream(b.inputStream())).use { inp ->
             val first = inp.readInt()
-            val v2 = first == -2
+            val v3 = first == -3
+            val v2 = first == -2 || v3
             val n = if (v2) inp.readInt() else first
             require(n in 0..2_000_000)
             RawTrack(n).also { r ->
+                r.hasValleys = v3
                 for (i in 0 until n) {
                     r.rms[i] = inp.readFloat(); r.hzS[i] = inp.readFloat(); r.dS[i] = inp.readFloat(); r.hzL[i] = inp.readFloat(); r.dL[i] = inp.readFloat()
                     if (v2) r.peak[i] = inp.readFloat()
+                    if (v3) {
+                        val c = inp.readUnsignedByte()
+                        require(c <= RawTrack.V)
+                        r.vN[i] = c.toByte()
+                        for (k in i * RawTrack.V until i * RawTrack.V + c) { r.vLag[k] = inp.readShort(); r.vQ[k] = inp.readFloat(); r.vMidi[k] = inp.readFloat() }
+                    }
                 }
             }
         }

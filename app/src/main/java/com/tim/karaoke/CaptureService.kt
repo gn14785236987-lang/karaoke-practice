@@ -135,6 +135,9 @@ class CaptureService : Service() {
         val yin = Yin(asr, win, fmin = 80.0, fmax = 1000.0, threshold = 0.2)
         val chunk = ShortArray(sr / 25)     // 40 ms
         val ring = FloatArray(win)
+        val vLags = IntArray(NoteGenerator.RawTrack.V)
+        val vQs = FloatArray(NoteGenerator.RawTrack.V)
+        val vMidis = FloatArray(NoteGenerator.RawTrack.V)
         var acc = 0f
         var accN = 0
         var sinceHop = 0
@@ -170,6 +173,9 @@ class CaptureService : Service() {
                     var pk = 0f
                     for (q in 0 until win) { val a = kotlin.math.abs(ring[q]); if (a > pk) pk = a }
                     Learner.putRaw(t, r.toFloat(), yin.strictHz, yin.strictD, yin.looseHz, yin.looseD, pk)
+                    // 學旋律 v3：這一窗所有局部谷（v3 會整首挑候選、找最平順的路徑）
+                    val vn = if (r >= 1e-4) yin.valleys(NoteGenerator.RawTrack.V, vLags, vQs, vMidis) else 0
+                    Learner.putValleys(t, vn, vLags, vQs, vMidis)
                     // 正式音準線（v1，跟以前完全一樣）：音量 ≥ 0.01 且嚴格門檻有抓到
                     val midi = if (r < 0.01) Float.NaN else {
                         val hz = yin.strictHz
@@ -283,6 +289,16 @@ object Learner {
         val rw = raw
         if (i < 0 || i >= rw.size) return
         rw.rms[i] = rms; rw.hzS[i] = hzS.toFloat(); rw.dS[i] = dS.toFloat(); rw.hzL[i] = hzL.toFloat(); rw.dL[i] = dL.toFloat(); rw.peak[i] = peak
+    }
+
+    fun putValleys(tMs: Long, n: Int, lags: IntArray, qs: FloatArray, midis: FloatArray) {
+        val i = (tMs / NoteGenerator.HOP_MS).toInt()
+        val rw = raw
+        if (i < 0 || i >= rw.size) return
+        rw.hasValleys = true
+        val V = NoteGenerator.RawTrack.V
+        rw.vN[i] = n.toByte()
+        for (k in 0 until n) { rw.vLag[i * V + k] = lags[k].toShort(); rw.vQ[i * V + k] = qs[k]; rw.vMidi[i * V + k] = midis[k] }
     }
 
     fun put(tMs: Long, midi: Float) {

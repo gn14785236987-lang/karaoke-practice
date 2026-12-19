@@ -1152,6 +1152,12 @@ class CompanionActivity : Activity() {
             action(adv, "［測試版］排隊錄歌") { listDialog() }
             action(adv, "［測試版］歌單連結轉排隊錄歌") { importDialog() }
             action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
+            action(adv, "［測試版］學旋律比對測試" + if (learnTest) "（開啟中）" else "") { testDialog() }
+            adv.addView(android.widget.Switch(this).apply {
+                text = "［測試版］學旋律用 v3"; isChecked = learnV3
+                setPadding(0, pad / 2, 0, 0)
+                setOnCheckedChangeListener { _, c -> learnV3 = c }
+            })
         }
 
         // ── 管理（只有擁有者／管理員看得到）
@@ -1167,6 +1173,11 @@ class CompanionActivity : Activity() {
                 text = "學旋律用新算法 v2（長音不易斷）"; isChecked = learnV2
                 setPadding(0, pad / 2, 0, 0)
                 setOnCheckedChangeListener { _, c -> learnV2 = c }
+            })
+            pg.addView(android.widget.Switch(this).apply {
+                text = "［測試］學旋律用 v3（去雜點、修八度；新錄的歌才有）"; isChecked = learnV3
+                setPadding(0, pad / 2, 0, 0)
+                setOnCheckedChangeListener { _, c -> learnV3 = c }
             })
             action(pg, "問題回報" + if (newReports > 0) "（$newReports 則新的）" else "") {
                 newReports = 0
@@ -2089,16 +2100,17 @@ class CompanionActivity : Activity() {
         }
         val raw = Learner.raw
         val test = learnTest
-        // 正式算法：v2（長音延續＋八度修正），需要這次錄音的原始數據；沒有就用 v1
-        val useV2 = learnV2 && raw.size > 0
+        // 正式算法：v3（需要這次錄音有存局部谷）＞ v2（長音延續＋八度修正，需要原始數據）＞ v1
+        val useV3 = learnV3 && raw.hasValleys
+        val useV2 = !useV3 && learnV2 && raw.size > 0
         val v1Track = Learner.track.copyOf()
-        val track = if (useV2) NoteGenerator.gateV2(raw) else v1Track
         Thread {
             var testReport = ""
             val msg = try {
+                val track = when { useV3 -> LearnV3.track(raw); useV2 -> NoteGenerator.gateV2(raw); else -> v1Track }
                 val lines = if (e.hasLyrics) Lrc.parse(e.lyricsFile.readText()) else
                     (0 until dur step 8000).map { LyricLine(it, "") }
-                val phrases = if (useV2) NoteGenerator.generateV2(track, lines) else NoteGenerator.generate(track, lines)
+                val phrases = when { useV3 -> LearnV3.generate(track, lines); useV2 -> NoteGenerator.generateV2(track, lines); else -> NoteGenerator.generate(track, lines) }
                 val scored = phrases.sumOf { p -> p.notes.count { it.scored } }
                 require(scored > 0) { "抓不到旋律（收到的聲音可能太小或是靜音）" }
                 // 比對測試：第一次覆蓋前先備份「原本錄的線」（之後重錄不再覆蓋備份）
@@ -2106,12 +2118,15 @@ class CompanionActivity : Activity() {
                 if (test && e.notesFile.exists() && !prev.exists()) e.notesFile.copyTo(prev)
                 e.notesFile.writeText(UltraStar.write(e.title, e.artist, phrases), Charsets.UTF_8)
                 try { e.trackFile.writeBytes(NoteGenerator.encodeTrack(track)) } catch (_: Exception) { }
+                // 記下這首的音高軌跡是哪個算法的（「整理音準線」重新產生時要用同一個算法）
+                val algoFile = File(e.dir, "algo.txt")
+                if (useV3) algoFile.writeText("v3") else algoFile.delete()
                 if (test) testReport = try { saveTestFiles(e, lines, raw, v1Track) } catch (ex: Exception) { "比對檔存檔失敗：${ex.message}" }
                 e.notesSource = if (Learner.micSource) "麥克風學旋律（自己唱）" + (if (e.hasLyrics) "" else "，無歌詞") else "學旋律（${MediaState.packageName.substringAfterLast('.').let { if (it == "android") "酷狗" else it }}）" + if (e.hasLyrics) "" else "，無歌詞"
                 e.durationMs = dur
                 e.save()
                 if (Learner.auto) Learner.autoDone++
-                appendLog("$name：學好了 $scored 個音符（錄到 ${(cov * 100).toInt()}%）")
+                appendLog("$name：學好了 $scored 個音符（錄到 ${(cov * 100).toInt()}%，${if (useV3) "v3" else if (useV2) "v2" else "v1"}）")
                 if (test) appendLog("$name：比對測試\n$testReport")
                 // 比對測試模式不上傳，避免把實驗中的線傳到共享歌庫
                 if (autoUpload && Cloud.canUpload && !test) runOnUiThread {
@@ -2141,6 +2156,12 @@ class CompanionActivity : Activity() {
     private var learnV2: Boolean
         get() = prefs.getBoolean("learnV2", true)
         set(v) { prefs.edit().putBoolean("learnV2", v).apply() }
+    /** 學旋律 v3（ChatGPT 版 v3.1：去雜點、修八度），預設關；要新錄的歌（有存局部谷）才會用 */
+    private var learnV3: Boolean
+        get() = prefs.getBoolean("learnV3", false)
+        set(v) { prefs.edit().putBoolean("learnV3", v).apply() }
+    /** 目前正式算法的名稱 */
+    private val formalAlgo get() = if (learnV3) "v3" else if (learnV2) "v2" else "v1"
     /** 比對顯示：0 關、1 原本錄的線（橘框）、2 新算法 v2（青框）、3 兩個都顯示 */
     private var compareMode: Int
         get() = prefs.getInt("compareMode", 3)
@@ -2156,19 +2177,26 @@ class CompanionActivity : Activity() {
         val v2 = NoteGenerator.generateV2(v2Track, lines)
         File(e.dir, "notes_v1.txt").writeText(UltraStar.write(e.title, e.artist, v1), Charsets.UTF_8)
         File(e.dir, "notes_v2.txt").writeText(UltraStar.write(e.title, e.artist, v2), Charsets.UTF_8)
+        var v3Line = ""
+        if (raw.hasValleys) {
+            val v3Track = LearnV3.track(raw)
+            val v3 = LearnV3.generate(v3Track, lines)
+            File(e.dir, "notes_v3.txt").writeText(UltraStar.write(e.title, e.artist, v3), Charsets.UTF_8)
+            v3Line = "\nv3 算法：${NoteGenerator.stats(v3Track, v3)}"
+        }
         File(e.dir, "raw.bin").writeBytes(NoteGenerator.encodeRaw(raw))
         val prev = File(e.dir, "notes_prev.txt")
         val prevLine = if (prev.exists()) try {
             val ps = UltraStar.parse(UltraStar.decode(prev.readBytes())).phrases
             "\n原本：" + NoteGenerator.stats(FloatArray(0), ps).substringAfter("｜")
         } catch (_: Exception) { "" } else ""
-        val report = "v1 舊算法：${NoteGenerator.stats(v1Track, v1)}\nv2 新算法：${NoteGenerator.stats(v2Track, v2)}$prevLine" +
-            "\n正式存的是 ${if (learnV2) "v2" else "v1"}"
+        val report = "v1 舊算法：${NoteGenerator.stats(v1Track, v1)}\nv2 新算法：${NoteGenerator.stats(v2Track, v2)}$v3Line$prevLine" +
+            "\n正式存的是 ${if (learnV3 && raw.hasValleys) "v3" else if (learnV2) "v2" else "v1"}"
         File(e.dir, "compare.txt").writeText(report)
         getExternalFilesDir("learn_test")?.let { ext ->
             val stamp = java.text.SimpleDateFormat("MMdd_HHmmss", java.util.Locale.TAIWAN).format(java.util.Date())
             val d = File(ext, "${e.dir.name}_$stamp").apply { mkdirs() }
-            for (n in listOf("notes.txt", "notes_prev.txt", "notes_v1.txt", "notes_v2.txt", "raw.bin", "compare.txt", "lyrics.txt", "meta.properties"))
+            for (n in listOf("notes.txt", "notes_prev.txt", "notes_v1.txt", "notes_v2.txt", "notes_v3.txt", "raw.bin", "compare.txt", "lyrics.txt", "meta.properties"))
                 File(e.dir, n).takeIf { it.exists() }?.copyTo(File(d, n), true)
         }
         return report
@@ -2181,9 +2209,16 @@ class CompanionActivity : Activity() {
             try { UltraStar.parse(UltraStar.decode(it.readBytes())).notes } catch (_: Exception) { null }
         } ?: emptyList()
         val m = compareMode
-        val other = if (learnV2) "notes_v1.txt" else "notes_v2.txt"
+        val other = compareOther(e)
         return (if (m == 1 || m == 3) read("notes_prev.txt") else emptyList()) to
             (if (m == 2 || m == 3) read(other) else emptyList())
+    }
+
+    /** 比對顯示的另一個算法：正式 v3 → 比 v2；正式 v2 → 有 v3 就比 v3，沒有比 v1；正式 v1 → 比 v2 */
+    private fun compareOther(e: SongEntry?): String = when {
+        learnV3 && e != null && File(e.dir, "algo.txt").exists() -> "notes_v2.txt"
+        learnV2 || learnV3 -> if (e != null && File(e.dir, "notes_v3.txt").exists()) "notes_v3.txt" else "notes_v1.txt"
+        else -> "notes_v2.txt"
     }
 
     // ───────── 清空重錄 ─────────
@@ -2266,7 +2301,7 @@ class CompanionActivity : Activity() {
     }
 
     private fun testDialog() {
-        val alt = if (learnV2) "舊算法 v1" else "新算法 v2"
+        val alt = if (learnV3) "v2（或 v3）" else if (learnV2) "v3（沒有就 v1）" else "新算法 v2"
         val modes = arrayOf("關閉比對測試", "開啟：比對顯示「原本錄的線」（橘框）", "開啟：比對顯示「$alt」（青框）", "開啟：兩個都顯示")
         val cur = if (!learnTest) 0 else compareMode
         AlertDialog.Builder(this).setTitle("學旋律比對測試")
@@ -2276,7 +2311,7 @@ class CompanionActivity : Activity() {
                 d.dismiss()
                 key = ""; lastRefresh = 0     // 重新載入，套用比對顯示
                 Toast.makeText(this, if (which == 0) "比對測試已關閉" else
-                    "比對測試開啟：錄好的歌會另外存兩種算法的線，不會自動上傳。實心＝正式算法（${if (learnV2) "v2" else "v1"}）", Toast.LENGTH_LONG).show()
+                    "比對測試開啟：錄好的歌會另外存兩種算法的線，不會自動上傳。實心＝正式算法（$formalAlgo）", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("取消", null).show()
     }
