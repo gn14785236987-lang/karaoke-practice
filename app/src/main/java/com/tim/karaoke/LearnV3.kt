@@ -366,9 +366,21 @@ object LearnV3 {
                 for (w in line.words) {
                     val idx = wordIdx++
                     val text = line.text.substring(w.from, w.to)
-                    val mine = byWord.filter { it.tag == idx }
+                    // 同一個字裡：同音高的相鄰音符併成一個（子音、換氣造成的小缺口不切開），
+                    // 音符之間接起來、頭尾 0.2 秒內延伸到字頭字尾（跟 v2 一樣）。
+                    // Python 原型只測過整首自由切，逐字切實錄《Shape of You》會切成一堆短碎音（短於 0.1 秒 32 → 127 個）
+                    val mine = ArrayList<N>()
+                    for (nn in byWord.filter { it.tag == idx }) {
+                        val p = mine.lastOrNull()
+                        if (p != null && p.pitch == nn.pitch) mine[mine.size - 1] = N(p.startMs, nn.endMs, p.pitch, p.tag) else mine += nn
+                    }
                     if (mine.isEmpty()) { out += Note(w.startMs, w.durMs.coerceAtLeast(1), lastPitch, text, 'F'); continue }
-                    mine.forEachIndexed { k, nn -> out += Note(nn.startMs, (nn.endMs - nn.startMs).coerceAtLeast(1), nn.pitch, if (k == 0) text else "~") }
+                    val wEnd = w.startMs + w.durMs
+                    mine.forEachIndexed { k, nn ->
+                        val st = if (k == 0 && nn.startMs - w.startMs <= 200) w.startMs else nn.startMs
+                        val en = if (k == mine.size - 1) (if (wEnd - nn.endMs <= 200) wEnd else nn.endMs) else mine[k + 1].startMs
+                        out += Note(st, (en - st).coerceAtLeast(1), nn.pitch, if (k == 0) text else "~")
+                    }
                     lastPitch = mine.last().pitch
                 }
             } else {
