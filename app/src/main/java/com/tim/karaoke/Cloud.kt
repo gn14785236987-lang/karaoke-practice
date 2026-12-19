@@ -105,7 +105,11 @@ object Cloud {
         val uploaderUid: String, val uploaderName: String, val role: String,
         val noteCount: Int, val updatedMs: Long, val notes: String, val lyrics: String?,
         val track: String? = null, val durMs: Long = 0,
-    )
+        /** 學旋律算法：「v3」或空白（v2 以前） */
+        val algo: String = "",
+    ) {
+        val isV3 get() = algo == "v3"
+    }
 
     fun listSongs(done: (List<CloudSong>?, String?) -> Unit) {
         db.collection("songs").get()
@@ -166,7 +170,7 @@ object Cloud {
                         (it.getLong("noteCount") ?: 0L).toInt(),
                         it.getTimestamp("updatedAt")?.toDate()?.time ?: 0L,
                         it.getString("notes") ?: "", it.getString("lyrics"), it.getString("track"),
-                        it.getLong("durMs") ?: 0L,
+                        it.getLong("durMs") ?: 0L, it.getString("algo") ?: "",
                     )
                 }.sortedWith(compareBy<Version> { if (it.role == "owner") 0 else 1 }.thenByDescending { it.updatedMs }), null)
             }
@@ -186,6 +190,8 @@ object Cloud {
             "durMs" to e.durationMs,
         )
         if (lyrics != null) ver["lyrics"] = lyrics
+        // 記下是哪個學旋律算法錄的（重錄全部歌時，只有 v3 才算錄好）
+        if (e.isV3) ver["algo"] = "v3"
         // 原始音高軌跡（約 10–30 KB），下載的人之後也能用新演算法重新產生
         if (e.trackFile.exists()) ver["track"] = android.util.Base64.encodeToString(e.trackFile.readBytes(), android.util.Base64.NO_WRAP)
         song.set(mapOf("title" to e.title, "artist" to e.artist, "updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge())
@@ -206,6 +212,8 @@ object Cloud {
         if (e.title.isEmpty()) { e.title = s.title; e.artist = s.artist }
         if (v.durMs > 0) e.durationMs = v.durMs
         e.notesSource = "共享歌庫：${v.uploaderName}（${roleName(v.role)}）"
+        val algo = File(e.dir, "algo.txt")
+        if (v.isV3) algo.writeText("v3") else algo.delete()
         e.save()
     }
 

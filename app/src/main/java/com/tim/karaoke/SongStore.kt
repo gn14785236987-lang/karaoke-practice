@@ -69,6 +69,8 @@ class SongEntry(val dir: File) {
     /** 學旋律的原始音高軌跡（gzip），用來重新產生音準線 */
     val trackFile get() = File(dir, "track.bin")
     val hasNotes get() = notesFile.exists()
+    /** 這首的音準線是學旋律 v3 錄的（algo.txt），v2 以前的要重錄 */
+    val isV3 get() = try { File(dir, "algo.txt").readText().trim() == "v3" } catch (_: Exception) { false }
     val hasLyrics get() = lyricsFile.exists()
 
     val displayName get() = if (artist.isBlank()) title.ifBlank { "(未命名)" } else "$title - $artist"

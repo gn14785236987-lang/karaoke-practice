@@ -265,7 +265,7 @@ class CompanionActivity : Activity() {
         val learn = if (Learner.capturing && Learner.auto) {
             val cur = when {
                 Learner.key.isNotEmpty() -> "這首學習中 ${(Learner.coverage(Learner.durationMs) * 100).toInt()}%"
-                key.isNotEmpty() && learnedFile(key).exists() -> "這首學過了，跳過"
+                learnedV3(key) -> "這首已有 v3，跳過"
                 else -> "等待下一首"
             }
             if (wishMode) "願望清單排程中｜已學 ${Learner.autoDone} 首｜$wishStatus"
@@ -1494,11 +1494,12 @@ class CompanionActivity : Activity() {
             if (w == null) { wishBusy = false; enterWishIdle("願望清單都錄完了"); return@go }
             wishTried += w.id
             wishStatus = "處理：${w.title}"
-            Cloud.lookup(LyricsFetcher.canonicalKey(w.title, w.artist)) { ids ->
-                if (ids.isNotEmpty()) {
+            Cloud.lookup(LyricsFetcher.canonicalKey(w.title, w.artist)) { ids -> Cloud.versionsAny(ids) { vs, _ ->
+                // 共享歌庫已有 v3 才算錄好；只有 v2 以前的照樣用 v3 重錄
+                if (vs?.any { it.isV3 } == true) {
                     Cloud.setWishStatus(w.id, "done", "共享歌庫已有")
-                    appendLog("願望：${w.title} 共享歌庫已有，標記完成")
-                    wishBusy = false; nextWish(); return@lookup
+                    appendLog("願望：${w.title} 共享歌庫已有 v3，標記完成")
+                    wishBusy = false; nextWish(); return@versionsAny
                 }
                 Cloud.claim(this, "wish_" + w.id, w.title) { ok, other ->
                 if (!ok) {
@@ -1527,7 +1528,7 @@ class CompanionActivity : Activity() {
                     }
                 }.start()
                 }
-            }
+            } }
         }
         if (now - wishQueueAt > 10 * 60_000 || wishQueue.isEmpty()) {
             Cloud.listWishes { ws, _ -> wishQueue = ws ?: emptyList(); wishQueueAt = now; go() }
@@ -1606,8 +1607,8 @@ class CompanionActivity : Activity() {
         }
         if (calling) return
         if (now == wishTarget && MediaState.playing) {
-            if (learnedFile(now).exists()) {
-                Cloud.setWishStatus(w.id, "done", "本機已有"); nextWish(); return
+            if (learnedV3(now)) {
+                Cloud.setWishStatus(w.id, "done", "本機已有 v3"); nextWish(); return
             }
             Learner.begin(now, MediaState.durationMs)
             if (MediaState.position() > 3_000) {
@@ -1827,8 +1828,9 @@ class CompanionActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
-    /** 學過了嗎：本機有音準線 */
-    private fun listLearned(k: String) = k.isNotEmpty() && learnedFile(k).exists()
+    /** 錄歌模式（排隊、自動學、願望清單）：只有 v3 錄好的才算學過；v2 以前的要重錄（一般播放照樣用舊的線） */
+    private fun learnedV3(k: String) = k.isNotEmpty() && learnedFile(k).exists() && SongEntry(entryDir(k)).isV3
+    private fun listLearned(k: String) = learnedV3(k)
 
     private fun nextListItem() {
         listCur = null; listTarget = ""; listPlayedAt = 0
@@ -1837,7 +1839,7 @@ class CompanionActivity : Activity() {
         while (listIdx < listItems.size) {
             val (t, a) = listItems[listIdx]
             if (!listLearned(LyricsFetcher.canonicalKey(t, a))) break
-            appendLog("排隊：$t 本機已學過，不播")
+            appendLog("排隊：$t 本機已有 v3，不播")
             listIdx++
         }
         if (listIdx >= listItems.size) { stopAuto("排隊清單都處理完了"); return }
@@ -1855,7 +1857,7 @@ class CompanionActivity : Activity() {
                 }
                 val target = LyricsFetcher.canonicalKey(h.songName, h.singer)
                 if (listLearned(target)) {
-                    appendLog("排隊：$title 本機已學過，不播")
+                    appendLog("排隊：$title 本機已有 v3，不播")
                     listBusy = false; nextListItem(); return@runOnUiThread
                 }
                 val play = play@{
@@ -1872,14 +1874,14 @@ class CompanionActivity : Activity() {
                     if (!callKugou(h, target, "排隊：$title")) stopAuto("叫不起酷狗")
                 }
                 if (Cloud.uid == null) { play(); return@runOnUiThread }
-                // 共享歌庫已經有人學過 → 直接下載，不播
+                // 共享歌庫已經有 v3 → 直接下載，不播（只有 v2 以前的要重錄）
                 val id = entryDir(target).name
                 Cloud.lookup(target) { ids -> Cloud.versionsAny(listOf(id) + ids) { vs, _ ->
                     if (!listMode) { listBusy = false; return@versionsAny }
-                    val v = vs?.firstOrNull()
+                    val v = vs?.firstOrNull { it.isV3 }
                     if (v != null) {
                         Cloud.saveLocal(this, Cloud.CloudSong(id, h.songName, h.singer), v)
-                        appendLog("排隊：$title 共享歌庫已有（${v.uploaderName}），已下載，不播")
+                        appendLog("排隊：$title 共享歌庫已有 v3（${v.uploaderName}），已下載，不播")
                         listBusy = false; nextListItem()
                     } else play()
                 } }
@@ -1981,8 +1983,8 @@ class CompanionActivity : Activity() {
                 return
             }
             inconsistentKey = ""
-            if (learnedFile(now).exists()) {
-                skipLearned(now, "${MediaState.title}：已學過，切下一首")
+            if (learnedV3(now)) {
+                skipLearned(now, "${MediaState.title}：已有 v3，切下一首")
             } else if (Cloud.uid != null) {
                 // 先查共享歌庫：有人學過就直接下載、切下一首；沒有才錄
                 cloudChecking = now
@@ -1992,10 +1994,10 @@ class CompanionActivity : Activity() {
                 Cloud.lookup(now) { ids -> Cloud.versionsAny(listOf(id) + ids + legacy) { vs, _ ->
                     cloudChecking = ""
                     if (!Learner.auto || !Learner.capturing) return@versionsAny
-                    val v = vs?.firstOrNull()
+                    val v = vs?.firstOrNull { it.isV3 }
                     if (v != null) {
                         Cloud.saveLocal(this, Cloud.CloudSong(id, title, artist), v)
-                        skipLearned(now, "$title：共享歌庫已有（${v.uploaderName}，${Cloud.roleName(v.role)}），已下載，切下一首")
+                        skipLearned(now, "$title：共享歌庫已有 v3（${v.uploaderName}，${Cloud.roleName(v.role)}），已下載，切下一首")
                         if (now == key) { key = ""; lastRefresh = 0 }
                     } else if (MediaState.songKey == now && Learner.key.isEmpty()) {
                         // 認領：別台（模擬器分身）正在錄這首就跳過
@@ -2158,7 +2160,7 @@ class CompanionActivity : Activity() {
         set(v) { prefs.edit().putBoolean("learnV2", v).apply() }
     /** 學旋律 v3（ChatGPT 版 v3.1：去雜點、修八度），預設關；要新錄的歌（有存局部谷）才會用 */
     private var learnV3: Boolean
-        get() = prefs.getBoolean("learnV3", false)
+        get() = prefs.getBoolean("learnV3", true)
         set(v) { prefs.edit().putBoolean("learnV3", v).apply() }
     /** 目前正式算法的名稱 */
     private val formalAlgo get() = if (learnV3) "v3" else if (learnV2) "v2" else "v1"
