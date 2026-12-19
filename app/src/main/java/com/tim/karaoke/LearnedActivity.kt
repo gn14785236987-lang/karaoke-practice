@@ -95,8 +95,9 @@ class LearnedActivity : Activity() {
                             val lines = if (e.hasLyrics) Lrc.parse(e.lyricsFile.readText()) else
                                 (0 until dur step 8000).map { LyricLine(it, "") }
                             regen++
-                            // 新算法：八度修正＋補洞＋去顫音（長音延續要重錄才有原始數據）
-                            NoteGenerator.generateV2(track, lines)
+                            // v3 錄的軌跡用 v3 切音；其他：八度修正＋補洞＋去顫音（長音延續要重錄才有原始數據）
+                            if (File(e.dir, "algo.txt").takeIf { it.exists() }?.readText()?.trim() == "v3") LearnV3.generate(track, lines)
+                            else NoteGenerator.generateV2(track, lines)
                         } else {
                             cleaned++
                             NoteGenerator.cleanup(UltraStar.parse(UltraStar.decode(e.notesFile.readBytes())).phrases)

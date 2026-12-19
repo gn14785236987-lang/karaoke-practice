@@ -68,6 +68,47 @@ class Yin(
 
     fun clearAnalysis() { strictHz = -1.0; strictD = 1.0; looseHz = -1.0; looseD = 1.0 }
 
+    /**
+     * 學旋律 v3 用：上一次 detect()/analyze() 這一窗所有 CMND < loose 的局部谷（v3 會再挑 3 個候選、整首找最佳路徑）。
+     * 依週期由短到長寫進 lags／qs／midis，最多 max 個（太多時留排序分數最小的），回傳個數。
+     * midi 用拋物線內插，偏移超過半格就不內插（跟 Python 原型 _midi(safe=True) 一樣）。
+     */
+    fun valleys(max: Int, lags: IntArray, qs: FloatArray, midis: FloatArray, loose: Double = 0.45): Int {
+        var n = 0
+        for (t in tauMin..tauMax) {
+            val q = d[t]
+            if (q >= loose || q >= d[t - 1] || q > d[minOf(t + 1, tauMax)]) continue
+            val score = q + V3_BIAS * ln(t.toDouble() / tauMin) / LN2
+            var slot = n
+            if (n == max) {
+                // 滿了：換掉分數最大的那個（如果新的比較好）
+                var worst = 0; var ws = -1.0
+                for (k in 0 until n) {
+                    val s = qs[k] + V3_BIAS * ln(lags[k].toDouble() / tauMin) / LN2
+                    if (s > ws) { ws = s; worst = k }
+                }
+                if (score >= ws) continue
+                for (k in worst until n - 1) { lags[k] = lags[k + 1]; qs[k] = qs[k + 1]; midis[k] = midis[k + 1] }
+                slot = n - 1
+            } else n++
+            var shift = 0.0
+            if (t < tauMax) {
+                val a = d[t - 1]; val c = d[t + 1]
+                val den = a + c - 2 * q
+                if (den != 0.0) shift = 0.5 * (a - c) / den
+                if (kotlin.math.abs(shift) > 0.5) shift = 0.0
+            }
+            lags[slot] = t; qs[slot] = q.toFloat()
+            midis[slot] = (69.0 + 12.0 * ln(sampleRate / (t + shift) / 440.0) / LN2).toFloat()
+        }
+        return n
+    }
+
+    private companion object {
+        const val V3_BIAS = 0.05
+        val LN2 = ln(2.0)
+    }
+
     /** 回傳基頻 Hz；偵測不到回傳 -1 */
     fun detect(buf: FloatArray, offset: Int = 0): Double {
         // 1) difference function
