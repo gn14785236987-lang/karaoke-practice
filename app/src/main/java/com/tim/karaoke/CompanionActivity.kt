@@ -1152,6 +1152,12 @@ class CompanionActivity : Activity() {
             action(adv, "［測試版］排隊錄歌") { listDialog() }
             action(adv, "［測試版］歌單連結轉排隊錄歌") { importDialog() }
             action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
+            action(adv, "［測試版］學旋律比對測試" + if (learnTest) "（開啟中）" else "") { testDialog() }
+            adv.addView(android.widget.Switch(this).apply {
+                text = "［測試版］學旋律用 v3"; isChecked = learnV3
+                setPadding(0, pad / 2, 0, 0)
+                setOnCheckedChangeListener { _, c -> learnV3 = c }
+            })
         }
 
         // ── 管理（只有擁有者／管理員看得到）
