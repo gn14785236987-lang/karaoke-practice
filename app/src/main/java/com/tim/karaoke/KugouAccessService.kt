@@ -84,11 +84,53 @@ class KugouAccessService : AccessibilityService() {
      * 酷狗播放頁在前景時呼叫：開伴唱、聲伴比例拖到最左邊（toLeft=true，學旋律用：純人聲）或最右邊，最後關掉面板。
      * 結果（給事件記錄看的一句話）用 done 回傳；一定會回傳一次。
      */
-    fun ensureSingAlong(toLeft: Boolean, done: (ok: Boolean, msg: String) -> Unit) {
+    private val vocalCache = VocalSessionCache<android.media.session.MediaSession.Token>()
+
+    fun clearVocalConfirmation() = vocalCache.clear()
+
+    fun ensureSingAlong(toLeft: Boolean, songAttemptAt: Long, done: (ok: Boolean, msg: String) -> Unit) {
+        val token = MediaState.controller?.takeIf { it.packageName == KUGOU }?.sessionToken
         var finished = false
-        val finish = { ok: Boolean, msg: String -> if (!finished) { finished = true; h.post { done(ok, msg) } } }
+        val finish = { ok: Boolean, msg: String ->
+            if (!finished) {
+                finished = true
+                // 只把讀得到滑桿端點並確實到最左的結果列入快取；舊版無讀值的成功只維持原有流程。
+                if (!ok) vocalCache.clear()
+                h.post { done(ok, msg) }
+            }
+            Unit
+        }
+        startedAt = songAttemptAt
         h.postDelayed({ if (!finished) finish(false, "酷狗伴唱設定逾時") }, 25_000)
-        startedAt = android.os.SystemClock.elapsedRealtime()
+        if (noAccompAt > startedAt) {
+            finish(false, "$NO_ACCOMP（酷狗提示「暂无伴唱资源」）")
+            return
+        }
+        // 同一 MediaSession 且伴唱仍開著才沿用；重啟或看不到按鈕都重新走面板確認。
+        val root = kugouRoot()
+        val active = root?.let { all(it).any { n ->
+            n.isVisibleToUser && desc(n) == "关闭伴唱"
+        } } == true
+        if (toLeft && vocalCache.canReuse(token, active)) {
+            // 等候無伴唱提示送達；再次確認仍為目標 App 工作階段。
+            h.postDelayed({
+                if (finished) return@postDelayed
+                val same = MediaState.controller?.sessionToken == token
+                val stillOn = kugouRoot()?.let { all(it).any { n ->
+                    n.isVisibleToUser && desc(n) == "关闭伴唱"
+                } } == true
+                if (noAccompAt > startedAt) {
+                    finish(false, "$NO_ACCOMP（酷狗提示「暂无伴唱资源」）")
+                } else if (same && vocalCache.canReuse(token, stillOn)) {
+                    finish(true, "沿用本次酷狗工作階段已確認的純人聲（伴唱仍開啟）")
+                } else {
+                    vocalCache.clear()
+                    openPanel(0, toLeft, finish)
+                }
+            }, 700)
+            return
+        }
+        vocalCache.clear()
         openPanel(0, toLeft, finish)
     }
 
@@ -125,8 +167,8 @@ class KugouAccessService : AccessibilityService() {
             else finish(false, "酷狗不在前景，沒辦法設定伴唱")
             return
         }
-        if (panelSeek(root) != null) { h.postDelayed({ setPanel(toLeft, finish, clicks) }, 300); return }
         if (noAccompAt > startedAt) { finish(false, "$NO_ACCOMP（酷狗提示「暂无伴唱资源」）"); return }
+        if (panelSeek(root) != null) { h.postDelayed({ setPanel(toLeft, finish, clicks) }, 300); return }
         val nodes = all(root)
         // 優先用歌詞頁的按鈕（描述會寫「打开伴唱／关闭伴唱」），其次是封面頁的「伴唱」標籤
         val btn = nodes.firstOrNull { (desc(it) == "关闭伴唱" || desc(it) == "打开伴唱" || desc(it) == "开启伴唱") && it.isVisibleToUser }
@@ -150,17 +192,29 @@ class KugouAccessService : AccessibilityService() {
         if (sw != null) {
             swMsg = if (sw.isChecked) "伴唱已開" else { clickNode(sw); "已打開伴唱" }
         }
+        val tokenBefore = MediaState.controller?.takeIf { it.packageName == KUGOU }?.sessionToken
         val ri = seek.rangeInfo
         val before = ri?.current
         // 實測：這個滑桿不接受無障礙的「設定數值」，用點的又會點到右下角浮著的廣告紅包 →
         // 改用拖曳：從滑桿中間按下，一路拖過目標端（拖到最左邊時藍色會完全消失）
         dragTo(seek, toLeft)
         h.postDelayed({
-            val after = kugouRoot()?.let { panelSeek(it) }?.rangeInfo
+            val currentRoot = kugouRoot()
+            val after = currentRoot?.let { panelSeek(it) }?.rangeInfo
+            val confirmedOn = currentRoot?.let { all(it).any { n -> n.isCheckable && n.isChecked && desc(n).contains("伴唱") } } == true
             val range = if (ri != null) "（範圍 ${ri.min}～${ri.max}）" else "（讀不到滑桿數值）"
             val ok = after != null && after.current == (if (toLeft) after.min else after.max)
             val msg = "$swMsg，声伴比例 ${before ?: "?"}→${after?.current ?: "?"}$range" + if (toLeft) "，目標最左邊（純人聲）" else "，目標最右邊"
             performGlobalAction(GLOBAL_ACTION_BACK)      // 關掉面板
+            if (noAccompAt > startedAt) {
+                vocalCache.clear()
+                finish(false, "$NO_ACCOMP（酷狗提示「暂无伴唱资源」）")
+                return@postDelayed
+            }
+            val tokenAfter = MediaState.controller?.takeIf { it.packageName == KUGOU }?.sessionToken
+            if (toLeft && ok && confirmedOn && tokenBefore != null && tokenBefore == tokenAfter)
+                vocalCache.remember(tokenAfter)
+            else vocalCache.clear()
             finish(ok || ri == null, msg)
         }, 1500)
     }
