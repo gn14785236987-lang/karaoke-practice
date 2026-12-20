@@ -1767,8 +1767,8 @@ class CompanionActivity : Activity() {
                         AlertDialog.Builder(this).setTitle("讀不到歌單").setMessage(r.error ?: "這個歌單沒有歌")
                             .setPositiveButton("好", null).show()
                     } else {
-                        appendLog("歌單匯入：${r.name}，${r.songs.size} 首")
-                        listDialog(PlaylistImport.toLines(r.songs), "${r.name}（${minOf(r.songs.size, 200)} 首）")
+                        appendLog("歌單匯入：${r.name}，${r.songs.size} 首" + (r.note?.let { "（$it）" } ?: ""))
+                        listDialog(PlaylistImport.toLines(r.songs), "${r.name}（${minOf(r.songs.size, PlaylistImport.MAX)} 首）" + (r.note?.let { "\n⚠ $it" } ?: ""))
                     }
                 }
             }.start()
@@ -1786,7 +1786,7 @@ class CompanionActivity : Activity() {
         col.addView(edit)
         col.addView(TextView(this).apply {
             textSize = 12f
-            text = "支援：Spotify、YouTube Music、Apple Music 的公開歌單，酷狗歌單。KKBOX 一般歌單網站會擋自動讀取，目前只支援風雲榜。\n讀到後會先帶進排隊錄歌畫面，你看過、可以刪改，再按開始。"
+            text = "支援：Spotify、YouTube Music、Apple Music 的公開歌單，酷狗歌單（整張請用酷狗電腦版的分享連結 t1.kugou.com，手機分享的連結只讀得到前 10 首）。KKBOX 一般歌單網站會擋自動讀取，目前只支援風雲榜。\n讀到後會先帶進排隊錄歌畫面，你看過、可以刪改，再按開始。"
         })
         val d = AlertDialog.Builder(this).setTitle("歌單連結轉排隊錄歌").setView(col)
             .setPositiveButton("讀取連結", null).setNegativeButton("取消", null).show()
