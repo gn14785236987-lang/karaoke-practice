@@ -36,6 +36,13 @@ import java.security.MessageDigest
 class CompanionActivity : Activity() {
     private lateinit var pitchView: PitchView
     private lateinit var titleText: TextView
+    private lateinit var artistText: TextView
+    private lateinit var screenRoot: FrameLayout
+    private lateinit var contentRoot: LinearLayout
+    private lateinit var backdrop: android.widget.ImageView
+    private lateinit var toolsRow: LinearLayout
+    private lateinit var micTool: TextView
+    private val mint = 0xFF72F1CA.toInt()
     private lateinit var scoreText: TextView
     private lateinit var infoText: TextView
     private lateinit var lineText: TextView
@@ -78,19 +85,39 @@ class CompanionActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF0B0F1A.toInt())
+        screenRoot = FrameLayout(this)
+        backdrop = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            alpha = 0.18f
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(36).toFloat(), dp(36).toFloat(), android.graphics.Shader.TileMode.CLAMP))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        screenRoot.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contentRoot = root
+        screenRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
         val top = LinearLayout(this).apply {
             setPadding(dp(12), dp(8), dp(12), dp(4)); gravity = Gravity.CENTER_VERTICAL
         }
-        titleText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; text = "等待音樂播放…" }
-        top.addView(titleText, LinearLayout.LayoutParams(0, -2, 1f))
+        titleText = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 16f; text = "等待音樂播放…"
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        artistText = TextView(this).apply {
+            setTextColor(0xFFB9C5DA.toInt()); textSize = 13f; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val titleStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleText, LinearLayout.LayoutParams(-1, -2))
+            addView(artistText, LinearLayout.LayoutParams(-1, -2))
+        }
+        top.addView(titleStack, LinearLayout.LayoutParams(0, -2, 1f))
         scoreText = TextView(this).apply { setTextColor(0xFFFFD54F.toInt()); textSize = 22f; typeface = Typeface.DEFAULT_BOLD }
         top.addView(scoreText)
         top.addView(TextView(this).apply {
-            text = "⚙"; textSize = 24f; setTextColor(Color.WHITE); setPadding(dp(14), 0, dp(4), 0)
+            text = "⚙"; textSize = 24f; setTextColor(Color.WHITE); setPadding(dp(14), dp(6), dp(4), dp(6)); contentDescription = "設定"
             setOnClickListener { settingsDialog() }
         })
         root.addView(top)
@@ -174,13 +201,117 @@ class CompanionActivity : Activity() {
         latText = TextView(this)   // 延遲數值改在設定裡顯示
         root.addView(buildAlignBar())
         root.addView(buildControls())
+        root.addView(buildPracticeTools())
         root.addView(bar)
         root.avoidSystemBars()
-        setContentNoTitle(root)
+        setContentNoTitle(screenRoot)
+        applyImmersiveLook()
         updateLat()
         applyLyricStyle()
         applyUiScale()
         applyLyricMode()
+    }
+
+    // 沉浸介面只調整顯示；播放、收音、評分及錄歌資料流沿用原本邏輯。
+    private var immersiveLook: Boolean
+        get() = prefs.getBoolean("immersiveLook", true)
+        set(v) { prefs.edit().putBoolean("immersiveLook", v).apply() }
+
+    private fun updateSongHeader() {
+        val title = MediaState.title
+        val artist = MediaState.artist
+        titleText.text = if (title.isBlank()) "等待音樂播放…" else if (immersiveLook) title
+            else title + if (artist.isNotBlank()) " - " + artist else ""
+        artistText.text = artist
+        artistText.visibility = if (immersiveLook && artist.isNotBlank()) View.VISIBLE else View.GONE
+        if (immersiveLook && title.isNotBlank()) {
+            val meta = MediaState.controller?.metadata
+            val art = meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
+                ?: meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            backdrop.setImageBitmap(art)
+        } else backdrop.setImageDrawable(null)
+    }
+
+    private fun applyImmersiveLook() {
+        val modern = immersiveLook
+        screenRoot.background = if (modern) android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF0A1329.toInt(), 0xFF192C49.toInt(), 0xFF0A1022.toInt())
+        ) else android.graphics.drawable.ColorDrawable(0xFF0B0F1A.toInt())
+        contentRoot.setBackgroundColor(if (modern) 0x2507101E else Color.TRANSPARENT)
+        backdrop.visibility = if (modern) View.VISIBLE else View.GONE
+        titleText.gravity = if (modern) Gravity.CENTER else Gravity.START
+        artistText.gravity = Gravity.CENTER
+        titleText.typeface = if (modern) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        pitchView.immersiveStyle = modern
+        scoreText.setTextColor(if (modern) mint else 0xFFFFD54F.toInt())
+        toolsRow.visibility = if (modern && !ctlCollapsed) View.VISIBLE else View.GONE
+        ctlSeek.progressTintList = if (modern) android.content.res.ColorStateList.valueOf(mint) else null
+        ctlSeek.thumbTintList = if (modern) android.content.res.ColorStateList.valueOf(Color.WHITE) else null
+        setRatio(pitchRatio)
+        updateSongHeader()
+        applyUiScale()
+        applyCtlScale()
+        applyLyricStyle()
+        updateMicTool()
+    }
+
+    private fun buildPracticeTools(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(2), dp(12), dp(8))
+        }
+        fun tool(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label; setTextColor(0xFFDAE6F7.toInt()); textSize = 13f
+            gravity = Gravity.CENTER; minimumHeight = dp(48)
+            setOnClickListener { onClick() }
+        }.also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        tool("歌詞大小") {
+            val preview = TextView(this).apply {
+                textSize = 16f; text = "歌詞大小：$lyricSize"
+                setPadding(dp(20), dp(12), dp(20), 0)
+            }
+            val slider = android.widget.SeekBar(this).apply {
+                max = 26; progress = (lyricSize - 14).coerceIn(0, 26)
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, user: Boolean) {
+                        lyricSize = v + 14; preview.text = "歌詞大小：$lyricSize"; applyLyricStyle()
+                    }
+                    override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+                })
+            }
+            AlertDialog.Builder(this).setTitle("歌詞大小").setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; addView(preview); addView(slider)
+            }).setPositiveButton("完成", null).show()
+        }
+        tool("時間校正") {
+            if (key.isEmpty()) Toast.makeText(this, "先播放一首歌", Toast.LENGTH_SHORT).show()
+            else alignBar.visibility = if (alignBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        micTool = tool("練唱收音") { setPracticeMic(!FloatPitch.micOn(this)) }
+        toolsRow = row
+        return row
+    }
+
+    private fun updateMicTool() {
+        if (!::micTool.isInitialized) return
+        val on = FloatPitch.micOn(this)
+        micTool.text = if (on) "收音開啟" else "收音關閉"
+        micTool.setTextColor(if (on) mint else 0xFFDAE6F7.toInt())
+    }
+
+    private fun setPracticeMic(on: Boolean) {
+        FloatPitch.setMic(this, on)
+        if (on) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            else startRecording()
+        } else {
+            stopRecording(); pitchView.clearPoints(); scoreText.text = ""
+        }
+        updateMicTool()
     }
 
     private fun updateLat() { latText.text = "${latencyMs}ms" }
@@ -192,6 +323,7 @@ class CompanionActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        updateMicTool()
         // 在動態歌詞設定改了簡／繁 → 回來時重新載入歌詞
         val cur = s2tNow
         if (s2tUsed != null && s2tUsed != cur) { key = ""; lastRefresh = 0 }
@@ -393,6 +525,7 @@ class CompanionActivity : Activity() {
 
     private fun applyCollapse() {
         ctlRows.visibility = if (ctlCollapsed) View.GONE else View.VISIBLE
+        if (::toolsRow.isInitialized) toolsRow.visibility = if (immersiveLook && !ctlCollapsed) View.VISIBLE else View.GONE
         ctlToggle.text = if (ctlCollapsed) "︿" else "﹀"
     }
 
@@ -401,7 +534,13 @@ class CompanionActivity : Activity() {
         ctlPos.textSize = 12f * k; ctlDur.textSize = 12f * k
         for (b in ctlBtns) { b.textSize = 26f * k; b.setPadding(0, dp((6 * k).toInt()), 0, dp((6 * k).toInt())); b.tag = null }
         ctlPrev.setMediaIcon(MediaIcon.PREV); ctlNext.setMediaIcon(MediaIcon.NEXT)
-        ctlPlay.showPlaybackState(MediaState.playing)
+        val modern = immersiveLook
+        val size = dp((56 * k.coerceIn(0.85f, 1.4f)).toInt())
+        ctlPlay.layoutParams = LinearLayout.LayoutParams(if (modern) size else 0, if (modern) size else -2, if (modern) 0f else 1f)
+        ctlPlay.background = if (modern) android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(mint)
+        } else null
+        ctlPlay.showPlaybackState(MediaState.playing, if (modern) 0xFF092137.toInt() else Color.WHITE)
         ctlSeek.minimumHeight = dp((24 * k).toInt())
         ctlSeek.scaleY = k.coerceAtMost(1.5f)
     }
@@ -418,7 +557,7 @@ class CompanionActivity : Activity() {
         ctlSeek.max = (dur / 1000).toInt().coerceAtLeast(1)
         if (!ctlSeeking) { ctlSeek.progress = (pos / 1000).toInt(); ctlPos.text = mmss(pos.coerceAtLeast(0)) }
         ctlDur.text = if (dur > 0) mmss(dur) else "--:--"
-        ctlPlay.showPlaybackState(MediaState.playing)
+        ctlPlay.showPlaybackState(MediaState.playing, if (immersiveLook) 0xFF092137.toInt() else Color.WHITE)
     }
 
     // ───────── 沒有音準線時的提示卡 ─────────
@@ -525,8 +664,7 @@ class CompanionActivity : Activity() {
         pitchView.notes = emptyList(); pitchView.scorer = null; pitchView.clearPoints()
         pitchView.compareA = emptyList(); pitchView.compareB = emptyList()
         scoreText.text = ""
-        titleText.text = if (k.isEmpty()) "等待音樂播放…" else
-            MediaState.title + if (MediaState.artist.isNotBlank()) " - " + MediaState.artist else ""
+        updateSongHeader()
         if (k.isEmpty()) return
         loadSong(k, MediaState.title, MediaState.artist, MediaState.durationMs, forceLyrics = false)
     }
@@ -955,7 +1093,7 @@ class CompanionActivity : Activity() {
     private lateinit var lyricBoxView: View
     @Volatile private var smooth = Double.NaN
     private var pitchRatio: Float
-        get() = prefs.getFloat("pitchRatio", 1.2f)
+        get() = prefs.getFloat("pitchRatio", if (immersiveLook) 0.80f else 1.2f)
         set(v) { prefs.edit().putFloat("pitchRatio", v).apply() }
     /** 練唱模式：normal 一般、beginner 新手、guide 引導 */
     private var mode: String
@@ -973,26 +1111,28 @@ class CompanionActivity : Activity() {
 
     private fun applyUiScale() {
         val s = uiScale
-        titleText.textSize = 16f * s
+        titleText.textSize = (if (immersiveLook) 21f else 16f) * s
+        artistText.textSize = 13f * s
         scoreText.textSize = 22f * s
         infoText.textSize = 12f * s
         judgeText.textSize = 26f * s
         learnBtn.textSize = 14f * s
     }
     private var lyricSize: Int
-        get() = prefs.getInt("lyricSize", 24)
+        get() = prefs.getInt("lyricSize", if (immersiveLook) 28 else 24)
         set(v) { prefs.edit().putInt("lyricSize", v).apply() }
     private var lyricColor: Int
         get() = prefs.getInt("lyricColor", Color.WHITE)
         set(v) { prefs.edit().putInt("lyricColor", v).apply() }
     private var hlColor: Int
-        get() = prefs.getInt("hlColor", 0xFF00E5FF.toInt())
+        get() = prefs.getInt("hlColor", if (immersiveLook) mint else 0xFF00E5FF.toInt())
         set(v) { prefs.edit().putInt("hlColor", v).apply() }
 
     private fun applyLyricStyle() {
         if (::lyricList.isInitialized) lyricAdapter.notifyDataSetChanged()
         lineText.textSize = lyricSize.toFloat()
         lineText.setTextColor(lyricColor)
+        lineText.typeface = if (immersiveLook) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         nextText.textSize = lyricSize * 0.75f
         nextText.setTextColor((lyricColor and 0x00FFFFFF) or 0x88000000.toInt())
     }
@@ -1081,6 +1221,10 @@ class CompanionActivity : Activity() {
             p.addView(Button(this).apply { text = t; setOnClickListener { dlg.dismiss(); f() } })
 
         val pg = page()
+        pg.addView(android.widget.Switch(this).apply {
+            text = "沉浸式介面（關閉切回經典介面）"; isChecked = immersiveLook
+            setOnCheckedChangeListener { _, checked -> immersiveLook = checked; applyImmersiveLook() }
+        })
         slider(pg, { "歌詞大小：$it" }, 14, 40, lyricSize) { lyricSize = it; applyLyricStyle() }
         swatches(pg, "歌詞顏色", { lyricColor }) { lyricColor = it }
         swatches(pg, "唱到的字顏色", { hlColor }) { hlColor = it }
@@ -1108,14 +1252,7 @@ class CompanionActivity : Activity() {
             text = "練唱收音（開麥克風、顯示你的音高並評分）"; isChecked = FloatPitch.micOn(this@CompanionActivity)
             setPadding(0, pad, 0, 0)
             setOnCheckedChangeListener { _, c ->
-                FloatPitch.setMic(this@CompanionActivity, c)
-                if (c) {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-                    else startRecording()
-                } else {
-                    stopRecording(); pitchView.clearPoints(); scoreText.text = ""
-                }
+                setPracticeMic(c)
             }
         })
         label(pg, "關掉就只顯示音準線，不開麥克風、不評分，比較省電", small = true)

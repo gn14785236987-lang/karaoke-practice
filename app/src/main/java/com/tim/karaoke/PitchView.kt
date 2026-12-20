@@ -21,6 +21,14 @@ class PitchView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val cmpPaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFF9800.toInt() }
     private val cmpPaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF00E5FF.toInt() }
+    var immersiveStyle = false
+        set(v) {
+            field = v
+            setBackgroundColor(if (v) 0x18070E20 else 0xFF121826.toInt())
+            nowPaint.color = if (v) 0xCC72F1CA.toInt() else 0xCCFF4081.toInt()
+            nowPaint.strokeWidth = (if (v) 1.2f else 2f) * dp
+            invalidate()
+        }
     var notes: List<Note> = emptyList()
         set(v) { field = v; computeRange() }
     var keyShift = 0
@@ -161,10 +169,10 @@ class PitchView(ctx: Context) : View(ctx) {
         var m = kotlin.math.ceil(lo).toInt()
         while (m <= hi) {
             val yy = y(m.toDouble())
-            if (m % 12 == 0) {
+            if (m % 12 == 0 || (immersiveStyle && (m % 12 == 4 || m % 12 == 7))) {
                 canvas.drawLine(0f, yy, w, yy, cPaint)
                 canvas.drawText(PitchUtil.midiName(m), 4 * dp, yy - 2 * dp, labelPaint)
-            } else canvas.drawLine(0f, yy, w, yy, gridPaint)
+            } else if (!immersiveStyle) canvas.drawLine(0f, yy, w, yy, gridPaint)
             m++
         }
 
@@ -182,12 +190,12 @@ class PitchView(ctx: Context) : View(ctx) {
                 sc != null && n.startMs < timeMs && sc.touched(i) -> {
                     val s = sc.noteScore(i)
                     when {
-                        s >= 0.7 -> 0xFF4CAF50.toInt()
+                        s >= 0.7 -> if (immersiveStyle) 0xFF72F1CA.toInt() else 0xFF4CAF50.toInt()
                         s >= 0.4 -> 0xFFFFC107.toInt()
                         else -> 0xFFE57373.toInt()
                     }
                 }
-                else -> 0x88B0BEC5.toInt()
+                else -> if (immersiveStyle) 0xFF93A4E6.toInt() else 0x88B0BEC5.toInt()
             }
             val r = semi * 0.4f
             canvas.drawRoundRect(rect, r, r, notePaint)
@@ -222,7 +230,7 @@ class PitchView(ctx: Context) : View(ctx) {
             for (p in points) {
                 if (p.t < from - 200) { prev = null; continue }
                 if (!p.midi.isNaN() && prev != null && !prev.midi.isNaN() && p.t - prev.t < 80) {
-                    tracePaint.color = if (p.hit) 0xFF00E5FF.toInt() else 0xFFECEFF1.toInt()
+                    tracePaint.color = if (p.hit) (if (immersiveStyle) 0xFF72F1CA.toInt() else 0xFF00E5FF.toInt()) else 0xFFECEFF1.toInt()
                     canvas.drawLine(x(prev.t), y(clampM(prev.midi)), x(p.t), y(clampM(p.midi)), tracePaint)
                 }
                 prev = p
@@ -240,13 +248,19 @@ class PitchView(ctx: Context) : View(ctx) {
                 canvas.drawText(txt, x(timeMs) + 10 * dp, y(clampM(last.midi)) - 8 * dp, guidePaint)
             }
             if (last != null && !last.midi.isNaN() && timeMs - last.t < 300) {
-                tracePaint.color = if (last.hit) 0xFF00E5FF.toInt() else Color.WHITE
+                tracePaint.color = if (last.hit) (if (immersiveStyle) 0xFF72F1CA.toInt() else 0xFF00E5FF.toInt()) else Color.WHITE
                 canvas.drawCircle(x(last.t), y(clampM(last.midi)), 5 * dp, tracePaint)
             }
         }
 
         val nx = x(timeMs)
         canvas.drawLine(nx, 0f, nx, height.toFloat(), nowPaint)
+        if (immersiveStyle) {
+            val marker = android.graphics.Path().apply {
+                moveTo(nx - 5 * dp, 0f); lineTo(nx + 5 * dp, 0f); lineTo(nx, 8 * dp); close()
+            }
+            canvas.drawPath(marker, nowPaint)
+        }
         hint?.let {
             hintPaint.textSize = 12 * dp
             canvas.drawText(it, 6 * dp, 14 * dp, hintPaint)
