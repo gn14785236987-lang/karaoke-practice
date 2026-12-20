@@ -148,7 +148,13 @@ class CompanionActivity : Activity() {
             gravity = Gravity.CENTER; visibility = View.INVISIBLE
         }
         box.addView(judgeText, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        box.addView(buildNoNotesCard(), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        noNotesScroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(buildNoNotesCard(), FrameLayout.LayoutParams(-1, -2))
+            visibility = View.GONE
+        }
+        box.addView(noNotesScroll, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         pitchBox = box
         root.addView(box, LinearLayout.LayoutParams(-1, 0, pitchRatio))
         // 分隔線：上下拖曳調整音準條／歌詞比例（會記住）
@@ -290,16 +296,19 @@ class CompanionActivity : Activity() {
             if (key.isEmpty()) Toast.makeText(this, "先播放一首歌", Toast.LENGTH_SHORT).show()
             else alignBar.visibility = if (alignBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
-        micTool = tool("練唱收音") { setPracticeMic(!FloatPitch.micOn(this)) }
+        micTool = tool("練唱收音") {
+            setPracticeMic(!(FloatPitch.micOn(this) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED))
+        }
         toolsRow = row
         return row
     }
 
     private fun updateMicTool() {
         if (!::micTool.isInitialized) return
-        val on = FloatPitch.micOn(this)
-        micTool.text = if (on) "收音開啟" else "收音關閉"
-        micTool.setTextColor(if (on) mint else 0xFFDAE6F7.toInt())
+        val wanted = FloatPitch.micOn(this)
+        val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        micTool.text = if (!wanted) "收音關閉" else if (allowed) "收音開啟" else "收音未授權"
+        micTool.setTextColor(if (wanted && allowed) mint else 0xFFDAE6F7.toInt())
     }
 
     private fun setPracticeMic(on: Boolean) {
@@ -357,6 +366,7 @@ class CompanionActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startRecording()
+        updateMicTool()
     }
 
     override fun onPause() {
@@ -562,6 +572,7 @@ class CompanionActivity : Activity() {
 
     // ───────── 沒有音準線時的提示卡 ─────────
     private lateinit var noNotesCard: LinearLayout
+    private lateinit var noNotesScroll: android.widget.ScrollView
     private lateinit var noNotesText: TextView
     private lateinit var wishBtn: Button
     private lateinit var loginBtn: Button
@@ -570,7 +581,7 @@ class CompanionActivity : Activity() {
 
     private fun buildNoNotesCard(): LinearLayout {
         noNotesText = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(8))
+            setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(3))
         }
         loginBtn = Button(this).apply {
             text = "登入 Google 下載音準線"
@@ -587,12 +598,16 @@ class CompanionActivity : Activity() {
         learnHereBtn = Button(this).apply { text = "自己學這首"; alpha = 0.8f; setOnClickListener { manualLearn() } }
         noNotesCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xE61A2233.toInt()); cornerRadius = dp(14).toFloat()
             }
             addView(noNotesText)
-            addView(loginBtn); addView(wishBtn); addView(learnHereBtn)
+            for (button in listOf(loginBtn, wishBtn, learnHereBtn)) {
+                button.minimumHeight = dp(40); button.minHeight = dp(40)
+                button.setPadding(dp(8), 0, dp(8), 0)
+                addView(button, LinearLayout.LayoutParams(-1, dp(42)))
+            }
         }
         return noNotesCard
     }
@@ -601,6 +616,7 @@ class CompanionActivity : Activity() {
         if (!::noNotesCard.isInitialized) return
         val show = key.isNotEmpty() && song == null && loadingKey != key && !Learner.capturing
         noNotesCard.visibility = if (show) View.VISIBLE else View.GONE
+        noNotesScroll.visibility = noNotesCard.visibility
         if (!show) return
         val loggedIn = Cloud.uid != null
         val wished = wishedPrefs.getBoolean(key, false)
@@ -1286,6 +1302,7 @@ class CompanionActivity : Activity() {
         action(adv, "已學歌曲／匯出匯入") { startActivity(Intent(this, LearnedActivity::class.java)) }
         // 內部測試版：不用登入管理帳號也能測排隊錄歌（學好只存本機，沒有上傳權限就不會上傳）
         if (BuildConfig.DEV && Cloud.role != "owner" && Cloud.role != "admin") {
+            action(adv, "［測試版］自動學旋律（舊模式）") { autoLearnDialog() }
             action(adv, "［測試版］排隊錄歌") { listDialog() }
             action(adv, "［測試版］歌單連結轉排隊錄歌") { importDialog() }
             action(adv, "［測試版］酷狗自動切人聲") { vocalHelperDialog() }
