@@ -49,6 +49,7 @@ Android App（Kotlin、無 Compose、純 Activity/View），套件 `com.tim.kara
 | `WishActivity.kt` / `QuickWish.kt` | 願望清單頁／懸浮「願」鈕（本機→共享歌庫→都沒有才許願） |
 | `KugouPlayer.kt` | 叫酷狗播指定歌：搜尋拿目前版本 hash → `kugou://start.weixin?{"cmd":212,...}` |
 | `KugouAccessService.kt` | 選用無障礙服務：只看酷狗，打開「伴唱」、把「声伴比例」拉到最左（純人聲） |
+| `VocalSessionCache.kt` | dev33：確認純人聲後依 MediaSession token 快取，仍需畫面伴唱啟用證據；失敗/重啟重驗（實機待驗） |
 | `PlaylistImport.kt` | 歌單連結 → 「歌名 - 歌手」清單（KKBOX 風雲榜、Spotify、YT Music、Apple Music、酷狗） |
 | `Updater.kt` | App 內更新（讀 `BuildConfig.UPDATE_REPO` 的 Releases；dev 版只看 `karaoke-dev-`） |
 
@@ -82,6 +83,9 @@ Android App（Kotlin、無 Compose、純 Activity/View），套件 `com.tim.kara
  失敗記錄：companion/no_accomp.txt（無伴唱，本輪跳過）、skipped.txt（付費等）
  願望待命：錄完無願望→暫停酷狗待命，監看新願望＋每 10 分鐘輪詢，時段外暫停
 ```
+
+### dev33 沉浸式練唱介面
+`CompanionActivity` 讀 SharedPreferences 的 `immersiveLook`（預設 true），經典模式可切回；`PitchView.immersiveStyle` 僅繪圖。背景使用 MediaMetadata 封面（可用時；API31+ 模糊）及深藍漸層，保留原歌詞、時間軸、音準線與評分資料流。無音準線卡片為 ScrollView；舊自動學旋律的說明/勾選項同一 ScrollView，對話按鈕固定。
 
 ## 3. 儲存
 
