@@ -50,14 +50,15 @@ class MediaIconDrawable(private val type: MediaIcon, private val sizePx: Int, co
 }
 
 /** 把 TextView 的內容換成圖示（大小跟著字級） */
-internal fun TextView.setMediaIcon(type: MediaIcon) {
-    if (tag == type) return
-    tag = type
+internal fun TextView.setMediaIcon(type: MediaIcon, color: Int = Color.WHITE) {
+    val key = type to color
+    if (tag == key) return
+    tag = key
     val px = (textSize * 1.15f).toInt().coerceAtLeast(8)
     text = SpannableString(" ").apply {
-        setSpan(ImageSpan(MediaIconDrawable(type, px), ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ImageSpan(MediaIconDrawable(type, px, color), ImageSpan.ALIGN_BOTTOM), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     contentDescription = when (type) { MediaIcon.PREV -> "上一首"; MediaIcon.NEXT -> "下一首"; MediaIcon.PLAY -> "播放"; MediaIcon.PAUSE -> "暫停" }
 }
 
-internal fun TextView.showPlaybackState(playing: Boolean) = setMediaIcon(if (playing) MediaIcon.PAUSE else MediaIcon.PLAY)
+internal fun TextView.showPlaybackState(playing: Boolean, color: Int = Color.WHITE) = setMediaIcon(if (playing) MediaIcon.PAUSE else MediaIcon.PLAY, color)
