@@ -63,28 +63,8 @@
 ## 程式內保留但目前介面沒有入口
 早期版本的「伴奏＋匯入」練唱模式（`ImportActivity`、`SingActivity`：匯入伴奏檔、UltraStar 音準線、LRC/KRC 歌詞、升降調）程式碼仍在，但目前首頁沒有入口，請勿當成現有功能。
 
-## 架構
-```
-app/src/main/java/com/tim/karaoke/
-  Pitch.kt          YIN 音高偵測、MIDI 換算、八度折疊
-  UltraStar.kt      UltraStar TXT 讀寫（Note / Phrase / SongData）
-  Scorer.kt         評分引擎
-  NoteGenerator.kt  從原唱音高軌跡 + 歌詞時間產生音符（實驗）
-  AudioDecoder.kt   MediaCodec 解碼成單聲道 ~11 kHz
-  Lrc.kt            LRC / KRC 解析（沿用 LyricFloat）
-  LyricsFetcher.kt  酷狗 / LRCLIB 歌詞搜尋（沿用 LyricFloat）
-  ChineseConverter  OpenCC 簡繁轉換（沿用 LyricFloat）
-  SongStore.kt      歌曲資料夾、匯入、下載
-  PitchView.kt      音準條畫面
-  MainActivity / ImportActivity / SingActivity
-app/src/test/       JVM 單元測試（音高偵測、評分、檔案解析、音符產生）
-```
-
-## 關鍵設計與參數
-- **音高偵測**：YIN，44.1 kHz、窗 2048、hop 1024（約 23 ms 一筆），門檻 0.15，信心 < 0.5 或 RMS < 0.01 視為無聲。
-  Python 原型以合成人聲（含強二次諧波、雜訊、顫音）驗證 E2~A#5：無顫音誤差 ≈ 0，顫音/低音高雜訊下最差 ≈ 48 cents（評分容差 100 cents）。
-- **時間對齊**：音框時間 = 播放位置 − 分析窗延遲(23 ms) − 使用者延遲設定。
-- **UltraStar**：時間 = GAP + beat × 60000 / (BPM × 4)；音高 0 = C4 = MIDI 60。輸出固定 BPM 1500（1 beat = 10 ms）。
+## 架構與開發文件
+架構、演算法參數、開發規範與進度見 [ARCHITECTURE.md](ARCHITECTURE.md)、[AGENTS.md](AGENTS.md)、[PROGRESS.md](PROGRESS.md)、[DECISIONS.md](DECISIONS.md)、[HANDOFF.md](HANDOFF.md)。
 
 ## 可用資源
 - UltraStar 格式規格：https://usdx.eu/format
