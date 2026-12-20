@@ -25,6 +25,7 @@ object PlaylistImport {
     val KKBOX_CHARTS = linkedMapOf("華語" to 297, "西洋" to 390, "日語" to 308, "韓語" to 314, "台語" to 304, "粵語" to 320)
 
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    private const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
     const val MAX = 1000
 
     /** 在背景執行緒呼叫 */
@@ -124,7 +125,9 @@ object PlaylistImport {
     private fun kugou(u: String): Result {
         val gidIn = Regex("""global_collection_id=(collection_[0-9_]+)""")
         gidIn.find(u)?.let { return kugouCollection(it.groupValues[1]) }
-        val (finalUrl, body) = get(u)
+        // 用手機 UA：桌機 UA 時電腦版短網址會轉到 http://wwwapi.kugou.com（Android 擋明文），
+        // 手機分享頁會轉到 www.kugou.com（歌在 JS 載入，讀不到）。轉址網址一出現歌單編號就停，不去讀那頁
+        val (finalUrl, body) = get(u, MOBILE_UA) { gidIn.containsMatchIn(it) }
         gidIn.find(finalUrl)?.let { return kugouCollection(it.groupValues[1]) }
         if ("/songlist/gcid_" in finalUrl) return kugouGcidPage(body)
         val id = Regex("""specialid[=":]+([1-9]\d*)""").find(finalUrl + "\n" + body)?.groupValues?.get(1)
@@ -202,18 +205,22 @@ object PlaylistImport {
     }
 
     // ── 共用
-    /** 回傳（最後的網址, 內容）；自己跟轉址（http↔https 也跟） */
-    private fun get(url0: String): Pair<String, String> {
+    /** 回傳（最後的網址, 內容）；自己跟轉址（http↔https 也跟）。stopAt 對轉址網址回 true 就停（內容回空字串） */
+    private fun get(url0: String, ua: String = UA, stopAt: ((String) -> Boolean)? = null): Pair<String, String> {
         var url = url0
         repeat(6) {
             val c = URL(url).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000; c.readTimeout = 15000
-            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("User-Agent", ua)
             c.setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,en;q=0.8")
             try {
                 val code = c.responseCode
-                if (code in 300..399) { url = URL(URL(url), c.getHeaderField("Location")).toString(); return@repeat }
+                if (code in 300..399) {
+                    url = URL(URL(url), c.getHeaderField("Location")).toString()
+                    if (stopAt?.invoke(url) == true) return url to ""
+                    return@repeat
+                }
                 if (code !in 200..299) throw java.io.IOException("網站回應 $code")
                 return url to c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } finally { c.disconnect() }
