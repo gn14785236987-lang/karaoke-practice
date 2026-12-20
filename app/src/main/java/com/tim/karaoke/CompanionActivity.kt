@@ -1341,11 +1341,9 @@ class CompanionActivity : Activity() {
             text = "學過的歌照常播完、不錄（不快速切歌）"
             isChecked = autoPlayThrough
         }
-        AlertDialog.Builder(this)
-            .setTitle("自動學旋律（舊模式）")
-            .setView(LinearLayout(this).apply { setPadding(dp(20), 0, dp(20), 0); addView(playThrough) })
-            .setMessage(
-                "開著這個畫面，酷狗播到還沒學過的歌就自動錄，播完自動存檔；學過的歌會自動切到下一首（可在下方改成照常播完）。\n" +
+        val explanation = TextView(this).apply {
+            textSize = 16f
+            text = "開著這個畫面，酷狗播到還沒學過的歌就自動錄，播完自動存檔；學過的歌會自動切到下一首（可在下方改成照常播完）。\n" +
                 "想避免快速切歌，建議改用「排隊錄歌」：App 先挑出沒學過的歌，再一首首叫酷狗播。\n" +
                 "有登入共享歌庫的話，會先查雲端：別人學過就直接下載（擁有者版本優先），不用重錄。\n\n" +
                 "• 酷狗用「列表循環／順序播放」放歌單，最好切到「人聲」\n" +
@@ -1353,7 +1351,20 @@ class CompanionActivity : Activity() {
                 "• 歌曲要從頭播到尾才完整；聽不到 30% 的歌不會存\n" +
                 "• 結果可以在「已學歌曲清單」看、刪除有問題的歌\n\n" +
                 "按「開始」後系統會問能不能錄製，請按允許。"
-            )
+            setPadding(0, 0, 0, dp(12))
+        }
+        val content = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            addView(LinearLayout(this@CompanionActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(12), dp(24), dp(16))
+                addView(explanation)
+                addView(playThrough)
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("自動學旋律（舊模式）")
+            .setView(content)
             .setPositiveButton("開始") { _, _ -> autoPlayThrough = playThrough.isChecked; wishMode = false; listMode = false; pendingAuto = true; askProjection() }
             .setNegativeButton("取消", null)
             .show()
