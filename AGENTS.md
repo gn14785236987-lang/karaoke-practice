@@ -28,6 +28,7 @@
 
 ## 2. 分支與發版
 
+- **合併或推送到 `main` 前一定先問維護者**（含純文件，12/20 決定）。
 - `main` = 正式版。**每次 push 到 main 都會觸發 CI、吃一個版本號並發正式 Release**（App 內更新會推給所有使用者）。
   - 純文件 commit 推 main 時在 commit 訊息加 `[skip ci]`，避免白發一版。
 - 新功能流程：開分支 → 用 `workflow_dispatch`（`dev=true`）在該分支編譯 → 發 pre-release `karaoke-dev-N`（套件名 `com.tim.karaoke.dev`，可與正式版並存）→ 維護者實測 OK → 合併 `main` 發正式版。維護者明說「測過可直接發」才可以略過 dev。
