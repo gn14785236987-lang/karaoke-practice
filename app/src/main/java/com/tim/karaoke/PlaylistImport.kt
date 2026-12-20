@@ -13,19 +13,19 @@ import java.net.URL
  * - Spotify：open.spotify.com/embed/playlist/ID 網頁裡的 __NEXT_DATA__（大歌單可能只給前 50～100 首）
  * - YouTube Music：music.youtube.com/playlist?list=ID 網頁裡的資料（只有第一頁，約 100 首）
  * - Apple Music：music.apple.com/…/playlist/… 網頁裡的 serialized-server-data（約 100 首）
- * - 酷狗：mobilecdn.kugou.com/api/v3/special/song?specialid=ID
+ * - 酷狗：電腦版分享短網址可讀整張；手機分享連結只讀到前 10 首；舊 specialid 歌單用 mobilecdn（詳見 kugou()）
  * - KKBOX 一般歌單：網站有防機器人驗證，讀不到 → 明講，不硬闖
  * 都不是官方公開 API，平台改版可能失效，失效時會回傳原因。
  */
 object PlaylistImport {
 
-    class Result(val name: String, val songs: List<Pair<String, String>>, val error: String? = null)
+    class Result(val name: String, val songs: List<Pair<String, String>>, val error: String? = null, val note: String? = null)
 
     /** KKBOX 風雲榜日榜分類 */
     val KKBOX_CHARTS = linkedMapOf("華語" to 297, "西洋" to 390, "日語" to 308, "韓語" to 314, "台語" to 304, "粵語" to 320)
 
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-    private const val MAX = 200
+    const val MAX = 1000
 
     /** 在背景執行緒呼叫 */
     fun fetch(input: String): Result = try {
@@ -115,26 +115,90 @@ object PlaylistImport {
         return Result("Apple Music：" + htmlUnescape(name), out.distinct())
     }
 
-    // ── 酷狗（分享連結要轉到有 specialid 的網址）
+    // ── 酷狗
+    // 實測（2026-12-20）：
+    // - 電腦版分享 t1.kugou.com/XXXX → 轉到 m.kugou.com/share/zlist.html?…global_collection_id=collection_3_…
+    //   用酷狗手機 App 的歌單介面（不用登入）一次 300 首分頁讀完，318 首的歌單讀到 318 首。
+    // - 手機分享 m.kugou.com/songlist/gcid_xxx/：網頁只內嵌前 10 首，也沒露出 collection 編號 → 只能先給這 10 首。
+    // - 舊的 specialid 歌單：mobilecdn special/song。
     private fun kugou(u: String): Result {
+        val gidIn = Regex("""global_collection_id=(collection_[0-9_]+)""")
+        gidIn.find(u)?.let { return kugouCollection(it.groupValues[1]) }
         val (finalUrl, body) = get(u)
-        val id = Regex("""specialid[=":]+(\d+)""").find(finalUrl + "\n" + body)?.groupValues?.get(1)
+        gidIn.find(finalUrl)?.let { return kugouCollection(it.groupValues[1]) }
+        if ("/songlist/gcid_" in finalUrl) return kugouGcidPage(body)
+        val id = Regex("""specialid[=":]+([1-9]\d*)""").find(finalUrl + "\n" + body)?.groupValues?.get(1)
             ?: Regex("""/special/single/(\d+)""").find(finalUrl)?.groupValues?.get(1)
-            ?: return Result("", emptyList(), "這個酷狗連結找不到歌單編號。請把連結傳給開發者看格式（目前支援含 specialid 的歌單）")
+            ?: return Result("", emptyList(), "這個酷狗連結找不到歌單編號。請改用酷狗電腦版的「分享→複製連結」（t1.kugou.com 開頭），或把連結傳給開發者看格式")
         val out = ArrayList<Pair<String, String>>()
-        for (page in 1..4) {
+        for (page in 1..20) {
             val d = JSONObject(get("http://mobilecdn.kugou.com/api/v3/special/song?specialid=$id&page=$page&pagesize=50&format=json").second)
                 .optJSONObject("data") ?: break
             val info = d.optJSONArray("info") ?: break
-            for (i in 0 until info.length()) {
-                val fn = info.getJSONObject(i).optString("filename")      // 酷狗格式：「歌手 - 歌名」
-                val k = fn.indexOf(" - ")
-                if (k > 0) out += fn.substring(k + 3).trim() to firstArtist(fn.substring(0, k))
-            }
+            for (i in 0 until info.length()) kugouName(info.getJSONObject(i).optString("filename"))?.let { out += it }
             if (info.length() < 50) break
         }
         if (out.isEmpty()) return Result("", emptyList(), "酷狗歌單是空的或讀不到")
         return Result("酷狗歌單 $id", out)
+    }
+
+    /** collection_3_<使用者>_<歌單>_0 → 整張歌單（每頁 300 首） */
+    private fun kugouCollection(gid: String): Result {
+        val out = ArrayList<Pair<String, String>>()
+        var name = ""
+        var total = -1
+        val ps = 300
+        for (page in 0 until 10) {
+            val p = linkedMapOf<String, Any>(
+                "dfid" to "-", "mid" to "0", "uuid" to "-", "appid" to 1005, "clientver" to 20489,
+                "clienttime" to System.currentTimeMillis() / 1000,
+                "area_code" to 1, "begin_idx" to page * ps, "plat" to 1, "type" to 1, "mode" to 1,
+                "personal_switch" to 1, "pagesize" to ps, "global_collection_id" to gid)
+            val j = JSONObject(get("https://gateway.kugou.com/pubsongs/v2/get_other_list_file_nofilt?" + kugouSignedQuery(p)).second)
+            val d = j.optJSONObject("data")
+                ?: return if (out.isEmpty()) Result("", emptyList(), "酷狗沒有回傳歌單（${j.optString("errmsg").ifEmpty { "錯誤碼 " + j.optInt("error_code") }}），可能是私人歌單")
+                else Result("酷狗：$name", out)
+            if (total < 0) total = d.optInt("count", -1)
+            if (name.isEmpty()) name = d.optJSONObject("list_info")?.optString("name").orEmpty()
+            val songs = d.optJSONArray("songs") ?: break
+            for (i in 0 until songs.length()) kugouName(songs.getJSONObject(i).optString("name"))?.let { out += it }
+            if (songs.length() < ps || (total in 0..out.size)) break
+        }
+        if (out.isEmpty()) return Result("", emptyList(), "酷狗歌單是空的或讀不到（可能是私人歌單）")
+        return Result("酷狗：${name.ifEmpty { gid }}", out)
+    }
+
+    /** 手機版分享頁 m.kugou.com/songlist/gcid_xxx/：網頁只帶前 10 首 */
+    internal fun kugouGcidPage(html: String): Result {
+        val k = html.indexOf("window.\$output = ")
+        if (k < 0) return Result("", emptyList(), "酷狗分享頁格式變了，讀不到歌單")
+        val o = org.json.JSONTokener(html.substring(k + 17)).nextValue() as? JSONObject
+            ?: return Result("", emptyList(), "酷狗分享頁格式變了，讀不到歌單")
+        val info = o.optJSONObject("info")
+        val li = info?.optJSONObject("listinfo")
+        val name = li?.optString("name").orEmpty()
+        val count = li?.optInt("count", 0) ?: 0
+        val arr = info?.optJSONArray("songs") ?: JSONArray()
+        val out = (0 until arr.length()).mapNotNull { kugouName(arr.getJSONObject(it).optString("name")) }
+        if (out.isEmpty()) return Result("", emptyList(), "酷狗分享頁裡沒有歌（可能是私人歌單）")
+        val note = if (count > out.size) "手機分享的連結只讀得到前 ${out.size} 首（歌單共 $count 首）。要整張請用酷狗電腦版「分享→複製連結」（t1.kugou.com 開頭）。" else null
+        return Result("酷狗：$name", out, note = note)
+    }
+
+    /** 酷狗歌名格式「歌手 - 歌名」→（歌名, 第一位歌手） */
+    private fun kugouName(fn: String): Pair<String, String>? {
+        val k = fn.indexOf(" - ")
+        return if (k > 0) fn.substring(k + 3).trim() to firstArtist(fn.substring(0, k))
+        else fn.trim().takeIf { it.isNotEmpty() }?.let { it to "" }
+    }
+
+    /** 酷狗手機 App 介面的簽章：MD5(鹽 + 依鍵排序的 k=v 串 + 鹽) */
+    internal fun kugouSignedQuery(p: Map<String, Any>): String {
+        val salt = "OIlwieks28dk2k092lksi2UIkp"
+        val raw = p.entries.sortedBy { it.key }.joinToString("") { "${it.key}=${it.value}" }
+        val sig = java.security.MessageDigest.getInstance("MD5").digest((salt + raw + salt).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return p.entries.joinToString("&") { "${it.key}=${java.net.URLEncoder.encode(it.value.toString(), "UTF-8")}" } + "&signature=$sig"
     }
 
     // ── 共用
@@ -190,7 +254,7 @@ object PlaylistImport {
     private fun htmlUnescape(s: String) = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
         .replace("&lt;", "<").replace("&gt;", ">")
 
-    /** 轉成排隊錄歌清單的文字（一行一首：歌名 - 歌手），最多 200 首 */
+    /** 轉成排隊錄歌清單的文字（一行一首：歌名 - 歌手），最多 MAX 首 */
     fun toLines(songs: List<Pair<String, String>>) =
         songs.take(MAX).joinToString("\n") { (t, a) -> if (a.isBlank()) t else "$t - $a" }
 
