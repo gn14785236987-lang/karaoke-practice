@@ -27,6 +27,8 @@ object Prefs {
     const val HIDE_PAUSED = "hide_paused"
     const val SHADOW = "shadow"
     const val WORD_MODE = "word_mode"
+    /** 唱到的字跳起、放大的強度：0 關、1 小、2 中、3 大（懸浮歌詞與跟唱畫面共用） */
+    const val WORD_POP = "word_pop"
     const val BLOCK_KUGOU_AUTOPLAY = "block_kugou_autoplay"
 
     fun get(c: Context): SharedPreferences =
@@ -66,6 +68,7 @@ class Config(val sp: SharedPreferences) {
     val hidePaused get() = sp.getBoolean(Prefs.HIDE_PAUSED, false)
     val shadow get() = sp.getBoolean(Prefs.SHADOW, true)
     val wordMode get() = sp.getBoolean(Prefs.WORD_MODE, true)
+    val wordPop get() = sp.getInt(Prefs.WORD_POP, 2)
     val blockKugouAutoplay get() = sp.getBoolean(Prefs.BLOCK_KUGOU_AUTOPLAY, true)
 
     fun offsetFor(songKey: String) = sp.getInt("off_" + songKey.hashCode(), 0)

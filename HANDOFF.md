@@ -1,6 +1,12 @@
 # HANDOFF.md — 接手狀態
 
-> **每次暫停開發前更新本檔。** 最後更新：2026-12-20（台灣時間），ChatGPT：v0.1.34 正式版發布。
+> **每次暫停開發前更新本檔。** 最後更新：2026-12-26（台灣時間），Claude：懸浮換詞選單＋逐字跳動放大，待維護者實測。
+
+## 0. 進行中：懸浮換詞選單、逐字跳動放大
+- 分支 `claude/project-thread-7g4ui0`（從 main `06a9721` 開出），以 dev 測試版交付，**維護者實測 OK 並同意後才能合併 main**。
+- 改動：`KaraokeTextView.kt`（新，取代 `KaraokeSpan.kt`）、`OverlayController.kt`（「換詞」選單）、`LyricListenerService.kt`（`findCandidates`／`useCandidate`，移除 `nextCandidate`）、`CompanionActivity.kt`、`FloatActivity.kt`、`Config.kt`（`word_pop`，0～3 預設 2）、`WordPopTest.kt`。
+- 測試：單元測試通過。**畫面、觸控、流暢度、耗電皆未實測**（雲端無法算圖）。
+- 實測重點：①懸浮窗點「換詞」→清單可捲動、點了立即換、✓ 標示、點歌詞或 ✕ 收起 ②逐字歌詞在懸浮／跟唱（整首與雙行模式）跳動，不被裁切、不與鄰字嚴重重疊 ③換行的長句 ④暫停時停住、拖進度正常。
 
 ## 1. 本次完成
 
@@ -39,7 +45,7 @@
 | 項目 | 值 |
 |---|---|
 | 正式分支 | `main`，最新正式程式提交 `51db3f0`（v0.1.34），其後僅本次交接文件更新 |
-| 進行中分支 | 無；`codex/mobile-ui-v31-preflight`（PR #6 已合併） |
+| 進行中分支 | `claude/project-thread-7g4ui0`（見 §0）；`codex/mobile-ui-v31-preflight`（PR #6 已合併） |
 | 已合併/舊分支 | `claude/project-thread-oqer71`、`claude/project-thread-lkrv1k`、`claude/kugou-queue`、`claude/learn-v3`、`claude/v3-rerecord`、`claude/project-thread-h1itzp` |
 | 未提交變更 | 本次無 |
 

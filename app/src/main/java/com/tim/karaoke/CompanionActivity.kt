@@ -45,7 +45,7 @@ class CompanionActivity : Activity() {
     private val mint = 0xFF72F1CA.toInt()
     private lateinit var scoreText: TextView
     private lateinit var infoText: TextView
-    private lateinit var lineText: TextView
+    private lateinit var lineText: KaraokeTextView
     private lateinit var nextText: TextView
     private lateinit var judgeText: TextView
     private lateinit var learnBtn: Button
@@ -169,7 +169,7 @@ class CompanionActivity : Activity() {
         }
         root.addView(handle, LinearLayout.LayoutParams(-1, dp(22)))
 
-        lineText = TextView(this).apply {
+        lineText = KaraokeTextView(this).apply {
             textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(dp(12), dp(16), dp(12), dp(4))
         }
         nextText = TextView(this).apply {
@@ -177,11 +177,13 @@ class CompanionActivity : Activity() {
         }
         twoLineBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            clipChildren = false   // 跳起、放大的字會超出自己那一行
             addView(lineText); addView(nextText)
         }
         // 整首歌詞：可上下拖曳瀏覽，點一句就跳到那裡播放（等於拖播放器的進度條）
         lyricList = android.widget.ListView(this).apply {
             this.divider = null; isVerticalScrollBarEnabled = false; selector = android.graphics.drawable.ColorDrawable(0)
+            clipChildren = false   // 跳起、放大的字會超出自己那一行
             adapter = lyricAdapter
             setOnItemClickListener { _, _, pos, _ -> seekToLine(pos) }
             setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
@@ -948,7 +950,7 @@ class CompanionActivity : Activity() {
     @Volatile private var userScrollUntil = 0L
     private var autoScrolling = false
     private var curLine = -1
-    private var curSpan: CharSequence = ""
+    private var curPos = 0L
     /** 間奏結束前 3 秒：下一句前面顯示 ●●● 倒數，每秒少一顆 */
     private var countdownLine = -1
     private var countdownDots = ""
@@ -961,21 +963,21 @@ class CompanionActivity : Activity() {
         override fun getItem(p: Int) = lyrics.getOrNull(p)
         override fun getItemId(p: Int) = p.toLong()
         override fun getView(p: Int, cv: View?, parent: android.view.ViewGroup?): View {
-            val tv = (cv as? TextView) ?: TextView(this@CompanionActivity).apply {
+            val tv = (cv as? KaraokeTextView) ?: KaraokeTextView(this@CompanionActivity).apply {
                 gravity = Gravity.CENTER; setPadding(dp(12), dp(6), dp(12), dp(6))
             }
             // 保險：歌詞已被換掉（換歌時）但列表還沒更新，回空白列而不是當機
-            val line = lyrics.getOrNull(p) ?: return tv.apply { text = "" }
+            val line = lyrics.getOrNull(p) ?: return tv.apply { showPlain("") }
             val isCur = p == curLine
             tv.textSize = if (isCur) lyricSize.toFloat() else lyricSize * 0.72f
             tv.setTextColor(if (isCur) lyricColor else (lyricColor and 0x00FFFFFF) or (if (p < curLine) 0x55000000 else 0x99000000.toInt()))
             tv.typeface = if (isCur) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            tv.text = when {
-                isCur -> curSpan
-                p == countdownLine -> SpannableString(countdownDots + "  " + line.text).apply {
+            when {
+                isCur -> showSungLine(p, curPos, tv)
+                p == countdownLine -> tv.showPlain(SpannableString(countdownDots + "  " + line.text).apply {
                     setSpan(ForegroundColorSpan(hlColor), 0, countdownDots.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                else -> line.text
+                })
+                else -> tv.showPlain(line.text)
             }
             return tv
         }
@@ -1003,7 +1005,7 @@ class CompanionActivity : Activity() {
         val i = Lrc.indexAt(lyrics, pos)
         val cur = lyrics.getOrNull(i)
         if (cur == null) {
-            lineText.text = ""
+            lineText.showPlain("")
             val dots = Lrc.leadIn(lyrics, -1, pos)
             val nt = lyrics.firstOrNull()?.text ?: ""
             nextText.text = if (dots == null) nt else SpannableString("$dots  $nt").apply {
@@ -1011,7 +1013,7 @@ class CompanionActivity : Activity() {
             }
             return
         }
-        lineText.text = lineSpan(i, pos, lineText)
+        showSungLine(i, pos, lineText)
         val dots = Lrc.leadIn(lyrics, i, pos)
         val nt = lyrics.getOrNull(i + 1)?.text ?: ""
         nextText.text = if (dots == null) nt else SpannableString("$dots  $nt").apply {
@@ -1019,17 +1021,21 @@ class CompanionActivity : Activity() {
         }
     }
 
-    private fun lineSpan(i: Int, pos: Long, tv: TextView?): CharSequence {
-        val cur = lyrics.getOrNull(i) ?: return ""
+    /** 目前這句：逐字填色＋唱到的字跳起放大（強度跟懸浮歌詞同一個設定） */
+    private fun showSungLine(i: Int, pos: Long, tv: KaraokeTextView) {
+        val cur = lyrics.getOrNull(i) ?: return tv.showPlain("")
         val end = lyrics.getOrNull(i + 1)?.timeMs ?: (cur.timeMs + 5000)
-        return Karaoke.span(cur, pos, hlColor, lyricColor, tv, end)
+        tv.showLine(cur, end, pos, hlColor, lyricColor, wordPop, running = false)   // 這個畫面本來就每一幀更新
     }
+
+    private var wordPop: Int
+        get() = Prefs.get(this).getInt(Prefs.WORD_POP, 2)
+        set(v) { Prefs.get(this).edit().putInt(Prefs.WORD_POP, v).apply() }
 
     private fun updateFullLyrics(pos: Long) {
         if (lyricAdapter.count != lyrics.size) { curLine = -1; lyricAdapter.notifyDataSetChanged() }
         val i = Lrc.indexAt(lyrics, pos)
-        val curView = lyricList.getChildAt(i - lyricList.firstVisiblePosition) as? TextView
-        curSpan = lineSpan(i, pos, if (i == curLine) curView else null)
+        curPos = pos
         // 間奏倒數
         val dots = Lrc.leadIn(lyrics, i, pos) ?: ""
         val cdLine = if (dots.isEmpty()) -1 else i + 1
@@ -1046,9 +1052,8 @@ class CompanionActivity : Activity() {
                 lyricList.smoothScrollToPositionFromTop(i, (h / 2 - dp(lyricSize + 12)).coerceAtLeast(0), 300)
             }
         } else if (i >= 0) {
-            // 同一句：只更新逐字高光，不重排整個清單
-            val child = lyricList.getChildAt(i - lyricList.firstVisiblePosition) as? TextView
-            child?.text = curSpan
+            // 同一句：只重畫這一行，不重排整個清單
+            (lyricList.getChildAt(i - lyricList.firstVisiblePosition) as? KaraokeTextView)?.let { showSungLine(i, pos, it) }
         }
         // 手動拖完 4 秒後自動回到目前這句
         if (i >= 0 && userScrollUntil != 0L && SystemClock.elapsedRealtime() > userScrollUntil) {
@@ -1244,6 +1249,7 @@ class CompanionActivity : Activity() {
         slider(pg, { "歌詞大小：$it" }, 14, 40, lyricSize) { lyricSize = it; applyLyricStyle() }
         swatches(pg, "歌詞顏色", { lyricColor }) { lyricColor = it }
         swatches(pg, "唱到的字顏色", { hlColor }) { hlColor = it }
+        slider(pg, { "唱到的字跳動放大：${arrayOf("關", "小", "中", "大")[it]}（逐字歌詞才有，懸浮歌詞共用）" }, 0, 3, wordPop.coerceIn(0, 3)) { wordPop = it }
         slider(pg, { "播放按鈕大小：$it%" }, 60, 200, (ctlScale * 100).toInt()) { ctlScale = it / 100f; applyCtlScale() }
 
         label(pg, "練唱模式")

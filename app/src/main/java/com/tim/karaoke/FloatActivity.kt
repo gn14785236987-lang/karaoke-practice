@@ -308,7 +308,7 @@ class FloatActivity : Activity() {
             startActivity(Intent(this, CompanionActivity::class.java))
         })
         col.addView(button("換一個歌詞版本") {
-            LyricListenerService.instance?.nextCandidate() ?: toast("服務未啟動")
+            pickLyrics()
         })
         col.addView(button("重新從網路抓取") {
             val s = LyricListenerService.instance
@@ -316,10 +316,32 @@ class FloatActivity : Activity() {
                 s.clearCacheForCurrent(); s.loadLyrics(forceNetwork = true)
             }
         })
-        col.addView(hint("懸浮窗操作：點一下展開控制列（進度條、⏮上一首、⏯、⏭下一首、歌詞提早/延後、換詞、🔒鎖定、隱藏、跟唱、⚙回到這裡）；按住拖曳可移動位置。懸浮窗上的歌詞不能點跳轉，避免誤觸。\n" +
+        col.addView(hint("懸浮窗操作：點一下展開控制列（進度條、⏮上一首、⏯、⏭下一首、歌詞提早/延後、換詞（列出全部版本直接點選）、🔒鎖定、隱藏、跟唱、⚙回到這裡）；按住拖曳可移動位置。懸浮窗上的歌詞不能點跳轉，避免誤觸。\n" +
                 "歌詞提早/延後跟跟唱畫面的「對齊工具」是同一個設定。\n" +
                 "「隱藏」只收起歌詞、音樂照常播放；要再顯示，從通知列按「顯示」或打開上面的開關。"))
         return col
+    }
+
+    /** 列出全部歌詞版本直接點選（跟懸浮窗「換詞」、跟唱畫面「換歌詞」一樣） */
+    private fun pickLyrics() {
+        val s = LyricListenerService.instance ?: return toast("服務未啟動")
+        if (s.title.isBlank()) return toast("目前沒有播放歌曲")
+        toast("搜尋歌詞中…")
+        s.findCandidates { list ->
+            if (isFinishing || isDestroyed) return@findCandidates
+            if (list.isEmpty()) return@findCandidates toast("找不到其他歌詞")
+            val labels = list.mapIndexed { i, c ->
+                val len = if (c.durationMs > 0) "　%d:%02d".format(c.durationMs / 60000, c.durationMs / 1000 % 60) else ""
+                (if (s.isCurrentCandidate(c)) "✓ " else "${i + 1}. ") + c.label + len
+            }
+            val song = s.songKey
+            android.app.AlertDialog.Builder(this).setTitle("選擇歌詞")
+                .setItems(labels.toTypedArray()) { _, i ->
+                    if (s.songKey != song) toast("已經換歌了，請重新選擇")
+                    else s.useCandidate(list[i]) { ok -> toast(if (ok) "已換成：${list[i].label}" else "這個版本下載失敗，請選別的") }
+                }
+                .setNegativeButton("取消", null).show()
+        }
     }
 
     // ---- 2. 外觀 ----
@@ -394,6 +416,8 @@ class FloatActivity : Activity() {
         val col = page()
         col.addView(section("顯示"))
         col.addView(switch("逐字高亮（卡拉OK效果）", Prefs.WORD_MODE, true))
+        col.addView(slider("唱到的字跳動放大（0 關、1 小、2 中、3 大；跟唱畫面共用）", Prefs.WORD_POP, 0, 3, 2, ""))
+        col.addView(hint("只有逐字歌詞（多半是酷狗版本）才會跳動；逐行歌詞沒有每個字的時間。"))
         col.addView(switch("歌詞簡體轉繁體（台灣用語，懸浮和練唱共用）", Prefs.S2T, true))
         col.addView(switch("暫停時隱藏", Prefs.HIDE_PAUSED, false))
         col.addView(section("要抓歌詞的 App"))
