@@ -21,12 +21,20 @@ class PitchView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val cmpPaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFF9800.toInt() }
     private val cmpPaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF00E5FF.toInt() }
+    /** 沉浸式介面的主色（「現在」指示線），跟隨封面時會換 */
+    private var themeNow = 0xFF72F1CA.toInt()
+    fun setAccent(c: Int) {
+        if (themeNow == c) return
+        themeNow = c
+        if (immersiveStyle) { nowPaint.color = (c and 0x00FFFFFF) or (0xCC shl 24); invalidate() }
+    }
     var immersiveStyle = false
         set(v) {
             field = v
-            setBackgroundColor(if (v) 0x18070E20 else 0xFF121826.toInt())
-            nowPaint.color = if (v) 0xCC72F1CA.toInt() else 0xCCFF4081.toInt()
+            setBackgroundColor(if (v) 0 else 0xFF121826.toInt())
+            nowPaint.color = if (v) (themeNow and 0x00FFFFFF) or (0xCC shl 24) else 0xCCFF4081.toInt()
             nowPaint.strokeWidth = (if (v) 1.2f else 2f) * dp
+            cPaint.color = if (v) 0x30FFFFFF else 0x44FFFFFF   // 沉浸式的格線暗 30%，不搶音準線
             invalidate()
         }
     var notes: List<Note> = emptyList()
@@ -165,11 +173,12 @@ class PitchView(ctx: Context) : View(ctx) {
         val w = width.toFloat()
         val semi = height / (hi - lo).toFloat()
 
-        // 半音格線，C 音加標籤
+        // 半音格線，C 音加標籤。音準區縮小時，標籤會疊在一起的那幾條就不畫
+        val label = labelPaint.textSize * 1.2f
         var m = kotlin.math.ceil(lo).toInt()
         while (m <= hi) {
             val yy = y(m.toDouble())
-            if (m % 12 == 0 || (immersiveStyle && (m % 12 == 4 || m % 12 == 7))) {
+            if (m % 12 == 0 || (immersiveStyle && semi * 3 >= label && (m % 12 == 4 || m % 12 == 7))) {
                 canvas.drawLine(0f, yy, w, yy, cPaint)
                 canvas.drawText(PitchUtil.midiName(m), 4 * dp, yy - 2 * dp, labelPaint)
             } else if (!immersiveStyle) canvas.drawLine(0f, yy, w, yy, gridPaint)
@@ -195,7 +204,7 @@ class PitchView(ctx: Context) : View(ctx) {
                         else -> 0xFFE57373.toInt()
                     }
                 }
-                else -> if (immersiveStyle) 0xFF93A4E6.toInt() else 0x88B0BEC5.toInt()
+                else -> if (immersiveStyle) 0x99FFFFFF.toInt() else 0x88B0BEC5.toInt()
             }
             val r = semi * 0.4f
             canvas.drawRoundRect(rect, r, r, notePaint)

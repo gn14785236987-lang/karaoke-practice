@@ -2,6 +2,11 @@
 
 > **每次暫停開發前更新本檔。** 最後更新：2026-12-26（台灣時間），Claude：懸浮換詞選單＋逐字跳動放大，待維護者實測。
 
+## 0a. 進行中：跟唱畫面配色跟隨封面
+- 分支 `claude/project-thread-zi63w3`，**疊在 `claude/project-thread-7g4ui0`（PR #8）之上**，因為兩者都改跟唱畫面；先合併 PR #8 再合併這個。維護者實測 OK 才合併。
+- 改動：`CoverArt.kt`、`CoverColors.kt`、`ImmersiveViews.kt`（新）、`CompanionActivity.kt`、`PitchView.kt`、`LyricListenerService.kt`（`playerNotificationArt`）、`CoverColorsTest.kt`、`PRIVACY.md`。設定 key（settings prefs）：`followCover`、`hlFollowCover`，皆預設 true。
+- 未實測：酷狗實際由哪個來源給封面（設定頁與事件記錄會顯示來源）、畫面觀感。雲端已驗證：曲庫搜尋回傳封面網址、圖床 https 可下載（8 首熱門歌 8/8），取色結果合理；低彩度封面會被當黑白、主色用薄荷綠。PR #9。維護者看過 v0.1.37-dev（〈演員〉有抓到封面）後要求第二版，規格見 DECISIONS；第二版 v0.1.38-dev 維護者已在模擬器錄影回饋，第三版 v0.1.39-dev 已回饋；第四版（最小高度裁切、倒數填滿、歌名置中並轉繁）以下一個 dev 測試版交付。
+
 ## 0. 進行中：懸浮換詞選單、逐字跳動放大
 - 分支 `claude/project-thread-7g4ui0`（從 main `06a9721` 開出），以 dev 測試版交付，**維護者實測 OK 並同意後才能合併 main**。
 - 改動：`KaraokeTextView.kt`（新，取代 `KaraokeSpan.kt`）、`OverlayController.kt`（「換詞」選單）、`LyricListenerService.kt`（`findCandidates`／`useCandidate`，移除 `nextCandidate`）、`CompanionActivity.kt`、`FloatActivity.kt`、`Config.kt`（`word_pop`，0～3 預設 2）、`WordPopTest.kt`。

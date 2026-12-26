@@ -20,6 +20,17 @@ object Lrc {
         return "●".repeat(((remaining + 999) / 1000).toInt())
     }
 
+    /**
+     * 間奏倒數做成「有逐字時間的歌詞」：三顆 ● 每秒由左到右填滿一顆，填滿那一刻剛好開唱，
+     * 動態和逐字歌詞完全一樣。withText＝後面接下一句歌詞。不在倒數時回傳 null。
+     */
+    fun leadInLine(lines: List<LyricLine>, index: Int, position: Long, withText: Boolean): LyricLine? {
+        leadIn(lines, index, position) ?: return null
+        val next = lines[index + 1]
+        val from = next.timeMs - 3000
+        return LyricLine(from, if (withText) "●●● " + next.text else "●●●", List(3) { Word(from + it * 1000L, 1000, it, it + 1) })
+    }
+
     private val TS = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
     private val OFFSET = Regex("""^\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
     private val WORD_TAG = Regex("""<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>""")

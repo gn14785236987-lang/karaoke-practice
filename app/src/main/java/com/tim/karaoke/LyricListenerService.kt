@@ -212,6 +212,17 @@ class LyricListenerService : NotificationListenerService(),
         }
     }
 
+    /** 目前播放器「媒體播放通知」上的大圖（封面）；只看這個播放器，不看其他 App 的通知。可在背景執行緒呼叫 */
+    fun playerNotificationArt(pkg: String): android.graphics.Bitmap? {
+        if (pkg.isEmpty()) return null
+        return try {
+            val n = activeNotifications?.filter { it.packageName == pkg }?.map { it.notification }
+                ?.filter { it.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true || (it.flags and Notification.FLAG_ONGOING_EVENT) != 0 }
+                ?.firstOrNull { it.getLargeIcon() != null } ?: return null
+            (n.getLargeIcon()?.loadDrawable(this) as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        } catch (_: Exception) { null }
+    }
+
     /** 記下酷狗通知上的歌名／歌手；有變動回傳 true */
     private fun readPlayerNotif(sbn: android.service.notification.StatusBarNotification): Boolean {
         if (!sbn.packageName.startsWith("com.kugou")) return false
@@ -564,7 +575,8 @@ class LyricListenerService : NotificationListenerService(),
         if (lines.isEmpty()) return Display(statusText.ifEmpty { "♪" }, displayTitle(), null, 0)
         val p = position() + offset()
         val i = Lrc.indexAt(lines, p)
-        Lrc.leadIn(lines, i, p)?.let { return Display(it, lines[i + 1].text, null, p) }
+        // 逐字模式：圓點跟歌詞一樣填滿；逐字關閉時用 line1（每秒少一顆）
+        Lrc.leadIn(lines, i, p)?.let { return Display(it, lines[i + 1].text, Lrc.leadInLine(lines, i, p, withText = false), p) }
         return if (i < 0) Display(displayTitle(), lines[0].text, null, p)
         else Display(lines[i].text, lines.getOrNull(i + 1)?.text ?: "", lines[i], p)
     }

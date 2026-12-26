@@ -39,6 +39,20 @@ class WordPopTest {
         assertEquals((0 until l.text.length).toList(), segs.flatMap { it.from until it.to })
     }
 
+    /** 倒數圓點：每秒填滿一顆，填滿剛好開唱；後面的歌詞開唱前不變色，換行也要拆開 */
+    @Test fun countdownFillsLikeLyrics() {
+        val lines = listOf(LyricLine(10_000, "第一句歌詞"))
+        assertEquals(null, Lrc.leadInLine(lines, -1, 6_999, true))
+        val l = Lrc.leadInLine(lines, -1, 8_500, true)!!
+        assertEquals("●●● 第一句歌詞", l.text)
+        val segs = WordPop.segments(l, 0, 2) { if (it < 6) 0 else 1 }
+        assertEquals(listOf(0 to 1, 1 to 2, 2 to 3, 3 to 6, 6 to 9), segs.map { it.from to it.to })
+        fun fill(t: Long) = segs.map { WordPop.progress(t, it.startMs, it.durMs) }
+        assertEquals(listOf(1f, 0.5f, 0f, 0f, 0f), fill(8_500))
+        assertEquals(listOf(1f, 1f, 0.999f, 0f, 0f), fill(9_999))
+        assertEquals("同一次倒數每幀都要相等，畫面才不用重新排版", l, Lrc.leadInLine(lines, -1, 9_200, true))
+    }
+
     @Test fun lineTimedLyricsFillRowByRowWithoutPop() {
         val segs = WordPop.segments(LyricLine(1000, "一二三四"), 5000, 2) { if (it < 2) 0 else 1 }
         assertEquals(listOf(1000L, 3000L), segs.map { it.startMs })

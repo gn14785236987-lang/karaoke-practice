@@ -63,10 +63,15 @@ object WordPop {
             }
             return out
         }
+        // 沒有時間的字：到 start 就變色；跨行要拆開，每段只能畫在自己那一行
+        fun untimed(a: Int, b: Int, start: Long) {
+            var from = a
+            for (i in a + 1..b) if (i == b || lineOf(i) != lineOf(from)) { out += Seg(from, i, start, 0, false); from = i }
+        }
         var done = 0
         for (w in line.words) {
             val a = w.from.coerceIn(done, n); val b = w.to.coerceIn(a, n)
-            if (a > done) out += Seg(done, a, w.startMs, 0, false)   // 沒有時間的空隙字，跟著下一個字變色
+            if (a > done) untimed(done, a, w.startMs)   // 沒有時間的空隙字，跟著下一個字變色
             if (b == a) continue
             var from = a
             for (i in a + 1..b) if (i == b || isCjk(line.text[i]) || isCjk(line.text[i - 1]) || lineOf(i) != lineOf(from)) {
@@ -75,7 +80,7 @@ object WordPop {
             }
             done = b
         }
-        if (done < n) out += Seg(done, n, line.words.last().let { it.startMs + it.durMs }, 0, false)
+        if (done < n) untimed(done, n, line.words.last().let { it.startMs + it.durMs })
         return out
     }
 }
@@ -98,15 +103,18 @@ class KaraokeTextView(context: Context) : TextView(context) {
     private var running = false
     private var glyphs: List<Glyph>? = null
     private val tp = TextPaint()
+    /** 唱過的字的同色柔光不透明度 0～1；0＝不畫（懸浮歌詞保留自己的陰影設定） */
+    var glow = 0f
+        set(v) { if (field != v) { field = v; invalidate() } }
 
     /**
      * running：呼叫端更新得比較慢（懸浮窗每 50ms）時設 true，跳動期間會自己補畫中間的幀；
      * 每幀都會呼叫的畫面、或暫停時設 false。
      */
     fun showLine(l: LyricLine, endMs: Long, pos: Long, fill: Int, base: Int, level: Int, running: Boolean) {
-        if (line === l && this.endMs == endMs && this.pos == pos && this.fill == fill && this.base == base &&
+        if (line == l && this.endMs == endMs && this.pos == pos && this.fill == fill && this.base == base &&
             this.level == level && this.running == running && !running) return
-        if (line !== l || this.endMs != endMs) glyphs = null
+        if (line != l || this.endMs != endMs) glyphs = null
         line = l; this.endMs = endMs; this.pos = pos; posAt = SystemClock.uptimeMillis()
         this.fill = fill; this.base = base; this.level = level; this.running = running
         if (text.toString() != l.text) text = l.text
@@ -172,6 +180,11 @@ class KaraokeTextView(context: Context) : TextView(context) {
             val a = if (level > 0 && s.pop) WordPop.amount(now, s.startMs, s.durMs) else 0f
             if ((a > 0f) != (popping == 1)) continue
             val p = WordPop.progress(now, s.startMs, s.durMs)
+            if (glow > 0f) {
+                // 光暈跟著這個字唱到的比例亮起來
+                val ga = (glow * p * 255).toInt()
+                if (ga > 0) tp.setShadowLayer(textSize * GLOW_RADIUS, 0f, 0f, (fill and 0x00FFFFFF) or (ga shl 24)) else tp.clearShadowLayer()
+            }
             tp.shader = null
             when {
                 p <= 0f -> tp.color = base
@@ -203,5 +216,10 @@ class KaraokeTextView(context: Context) : TextView(context) {
         c.restore()
         // 懸浮窗：只有字正在跳時才補幀（約 40 fps），其餘時間照呼叫端的節奏，省電
         if (running && moving) postInvalidateDelayed(25)
+    }
+
+    companion object {
+        /** 柔光範圍（字級的倍數） */
+        private const val GLOW_RADIUS = 0.28f
     }
 }
