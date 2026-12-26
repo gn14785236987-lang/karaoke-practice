@@ -63,10 +63,15 @@ object WordPop {
             }
             return out
         }
+        // 沒有時間的字：到 start 就變色；跨行要拆開，每段只能畫在自己那一行
+        fun untimed(a: Int, b: Int, start: Long) {
+            var from = a
+            for (i in a + 1..b) if (i == b || lineOf(i) != lineOf(from)) { out += Seg(from, i, start, 0, false); from = i }
+        }
         var done = 0
         for (w in line.words) {
             val a = w.from.coerceIn(done, n); val b = w.to.coerceIn(a, n)
-            if (a > done) out += Seg(done, a, w.startMs, 0, false)   // 沒有時間的空隙字，跟著下一個字變色
+            if (a > done) untimed(done, a, w.startMs)   // 沒有時間的空隙字，跟著下一個字變色
             if (b == a) continue
             var from = a
             for (i in a + 1..b) if (i == b || isCjk(line.text[i]) || isCjk(line.text[i - 1]) || lineOf(i) != lineOf(from)) {
@@ -75,7 +80,7 @@ object WordPop {
             }
             done = b
         }
-        if (done < n) out += Seg(done, n, line.words.last().let { it.startMs + it.durMs }, 0, false)
+        if (done < n) untimed(done, n, line.words.last().let { it.startMs + it.durMs })
         return out
     }
 }
@@ -107,9 +112,9 @@ class KaraokeTextView(context: Context) : TextView(context) {
      * 每幀都會呼叫的畫面、或暫停時設 false。
      */
     fun showLine(l: LyricLine, endMs: Long, pos: Long, fill: Int, base: Int, level: Int, running: Boolean) {
-        if (line === l && this.endMs == endMs && this.pos == pos && this.fill == fill && this.base == base &&
+        if (line == l && this.endMs == endMs && this.pos == pos && this.fill == fill && this.base == base &&
             this.level == level && this.running == running && !running) return
-        if (line !== l || this.endMs != endMs) glyphs = null
+        if (line != l || this.endMs != endMs) glyphs = null
         line = l; this.endMs = endMs; this.pos = pos; posAt = SystemClock.uptimeMillis()
         this.fill = fill; this.base = base; this.level = level; this.running = running
         if (text.toString() != l.text) text = l.text

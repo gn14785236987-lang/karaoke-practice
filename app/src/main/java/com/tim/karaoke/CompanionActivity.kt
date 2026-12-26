@@ -15,9 +15,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -48,10 +45,11 @@ class CompanionActivity : Activity() {
     private var coverBitmap: android.graphics.Bitmap? = null
     private var coverSource = "還沒開始播放"
     private val coverArt by lazy { CoverArt(this) { b, t, src -> onCover(b, t, src) } }
+    private lateinit var topBar: LinearLayout
     private lateinit var scoreText: TextView
     private lateinit var infoText: TextView
     private lateinit var lineText: KaraokeTextView
-    private lateinit var nextText: TextView
+    private lateinit var nextText: KaraokeTextView
     private lateinit var judgeText: TextView
     private lateinit var learnBtn: Button
     private lateinit var latText: TextView
@@ -115,6 +113,7 @@ class CompanionActivity : Activity() {
         top.addView(titleStack, LinearLayout.LayoutParams(0, -2, 1f))
         scoreText = TextView(this).apply { setTextColor(0xFFFFD54F.toInt()); textSize = 22f; typeface = Typeface.DEFAULT_BOLD }
         top.addView(scoreText)
+        topBar = top
         top.addView(android.widget.ImageView(this).apply {
             setImageDrawable(LineIcon(LineIcon.Kind.SETTINGS, dp(24), 0xE6FFFFFF.toInt()))
             setPadding(dp(14), dp(10), dp(6), dp(10)); contentDescription = "設定"
@@ -156,6 +155,14 @@ class CompanionActivity : Activity() {
         }
         box.addView(noNotesScroll, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         pitchBox = box
+        box.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            if (b - t != ob - ot) box.post {
+                val w = (box.layoutParams as LinearLayout.LayoutParams).weight
+                // 之前存的比例太小（或換了螢幕）：撐到最小高度；已是下限就不再動，避免一直重排
+                if (box.height < dp(56) && (2f * dp(56) / (box.height + lyricBoxView.height).coerceAtLeast(1)).coerceIn(0.3f, 1f) > w + 0.001f) setRatio(w)
+                fitNoNotesCard()
+            }
+        }
         root.addView(box, LinearLayout.LayoutParams(-1, 0, pitchRatio))
         // 分隔線：上下拖曳調整音準條／歌詞比例（會記住）
         val divider = View(this).apply {
@@ -172,7 +179,7 @@ class CompanionActivity : Activity() {
         lineText = KaraokeTextView(this).apply {
             textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(dp(12), dp(16), dp(12), dp(4))
         }
-        nextText = TextView(this).apply {
+        nextText = KaraokeTextView(this).apply {
             textSize = 18f; setTextColor(0x88FFFFFF.toInt()); gravity = Gravity.CENTER; setPadding(dp(12), dp(4), dp(12), dp(8))
         }
         twoLineBox = LinearLayout(this).apply {
@@ -227,8 +234,10 @@ class CompanionActivity : Activity() {
         set(v) { prefs.edit().putBoolean("immersiveLook", v).apply() }
 
     private fun updateSongHeader() {
-        val title = MediaState.title
-        val artist = MediaState.artist
+        // 只改顯示：歌詞轉繁體時，歌名、歌手也一起轉（懸浮歌詞本來就這樣）
+        fun shown(s: String) = if (s2tNow) ChineseConverter.convert(s) else s
+        val title = shown(MediaState.title)
+        val artist = shown(MediaState.artist)
         titleText.text = if (title.isBlank()) "等待音樂播放…" else if (immersiveLook) title
             else title + if (artist.isNotBlank()) " - " + artist else ""
         artistText.text = artist
@@ -306,6 +315,11 @@ class CompanionActivity : Activity() {
         (noNotesCard.background as android.graphics.drawable.GradientDrawable).setColor(if (modern) 0xB3000000.toInt() else 0xE61A2233.toInt())
         backdrop.visibility = if (modern) View.VISIBLE else View.GONE
         titleText.gravity = if (modern) Gravity.CENTER else Gravity.START
+        // 沉浸式：分數放左邊、齒輪在右邊，兩邊一樣寬，歌名才會在正中間
+        topBar.removeView(scoreText)
+        topBar.addView(scoreText, if (modern) 0 else 1)
+        scoreText.minWidth = if (modern) dp(44) else 0
+        scoreText.gravity = Gravity.CENTER
         artistText.gravity = Gravity.CENTER
         titleText.typeface = if (modern) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         pitchView.immersiveStyle = modern
@@ -707,6 +721,16 @@ class CompanionActivity : Activity() {
         wishBtn.isEnabled = !wished
         wishBtn.text = if (wished) "✓ 已加入願望清單" else "⭐ 加入願望清單"
         learnHereBtn.visibility = if (btns) View.VISIBLE else View.GONE
+        fitNoNotesCard()
+    }
+
+    /** 音準區很矮時，提示框只留按鈕（按鈕文字本身就說得清楚），整顆按鈕才不會被切掉 */
+    private fun fitNoNotesCard() {
+        if (!::noNotesCard.isInitialized || pitchBox.height == 0) return
+        val hasButtons = !cloudQuerying
+        val compact = hasButtons && pitchBox.height < dp(66) + (noNotesText.textSize * 1.8f).toInt()
+        noNotesText.visibility = if (compact) View.GONE else View.VISIBLE
+        if (compact) noNotesCard.setPadding(dp(8), dp(4), dp(8), dp(4)) else noNotesCard.setPadding(dp(12), dp(8), dp(12), dp(10))
     }
 
     private fun addWishHere() {
@@ -1029,9 +1053,8 @@ class CompanionActivity : Activity() {
     private var autoScrolling = false
     private var curLine = -1
     private var curPos = 0L
-    /** 間奏結束前 3 秒：下一句前面顯示 ●●● 倒數，每秒少一顆 */
+    /** 間奏結束前 3 秒：下一句前面的 ●●● 每秒填滿一顆，填滿就開唱 */
     private var countdownLine = -1
-    private var countdownDots = ""
     private var fullLyrics: Boolean
         get() = prefs.getBoolean("fullLyrics", true)
         set(v) { prefs.edit().putBoolean("fullLyrics", v).apply() }
@@ -1052,9 +1075,7 @@ class CompanionActivity : Activity() {
             tv.typeface = if (isCur) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             when {
                 isCur -> showSungLine(p, curPos, tv)
-                p == countdownLine -> tv.showPlain(SpannableString(countdownDots + "  " + line.text).apply {
-                    setSpan(ForegroundColorSpan(hlColor), 0, countdownDots.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                })
+                p == countdownLine && showCountdown(p, curPos, tv) -> {}
                 else -> tv.showPlain(line.text)
             }
             return tv
@@ -1084,19 +1105,19 @@ class CompanionActivity : Activity() {
         val cur = lyrics.getOrNull(i)
         if (cur == null) {
             lineText.showPlain("")
-            val dots = Lrc.leadIn(lyrics, -1, pos)
-            val nt = lyrics.firstOrNull()?.text ?: ""
-            nextText.text = if (dots == null) nt else SpannableString("$dots  $nt").apply {
-                setSpan(ForegroundColorSpan(hlColor), 0, dots.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            if (!showCountdown(0, pos, nextText)) nextText.showPlain(lyrics.firstOrNull()?.text ?: "")
             return
         }
         showSungLine(i, pos, lineText)
-        val dots = Lrc.leadIn(lyrics, i, pos)
-        val nt = lyrics.getOrNull(i + 1)?.text ?: ""
-        nextText.text = if (dots == null) nt else SpannableString("$dots  $nt").apply {
-            setSpan(ForegroundColorSpan(hlColor), 0, dots.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
+        if (!showCountdown(i + 1, pos, nextText)) nextText.showPlain(lyrics.getOrNull(i + 1)?.text ?: "")
+    }
+
+    /** 第 p 句開唱前的倒數：圓點和逐字歌詞用同一套填色；不在倒數時回傳 false */
+    private fun showCountdown(p: Int, pos: Long, tv: KaraokeTextView): Boolean {
+        val l = Lrc.leadInLine(lyrics, p - 1, pos, withText = true) ?: return false
+        tv.glow = if (immersiveLook) Glow.LYRIC else 0f
+        tv.showLine(l, 0, pos, hlColor, tv.currentTextColor, wordPop, running = false)
+        return true
     }
 
     /** 目前這句：逐字填色＋唱到的字跳起放大（強度跟懸浮歌詞同一個設定） */
@@ -1116,11 +1137,12 @@ class CompanionActivity : Activity() {
         val i = Lrc.indexAt(lyrics, pos)
         curPos = pos
         // 間奏倒數
-        val dots = Lrc.leadIn(lyrics, i, pos) ?: ""
-        val cdLine = if (dots.isEmpty()) -1 else i + 1
-        if (cdLine != countdownLine || dots != countdownDots) {
-            countdownLine = cdLine; countdownDots = dots
+        val cdLine = if (Lrc.leadIn(lyrics, i, pos) == null) -1 else i + 1
+        if (cdLine != countdownLine) {
+            countdownLine = cdLine
             if (i == curLine) lyricAdapter.notifyDataSetChanged()
+        } else if (cdLine >= 0) {
+            (lyricList.getChildAt(cdLine - lyricList.firstVisiblePosition) as? KaraokeTextView)?.let { showCountdown(cdLine, pos, it) }
         }
         if (i != curLine) {
             curLine = i
@@ -1248,7 +1270,10 @@ class CompanionActivity : Activity() {
     }
 
     private fun setRatio(r: Float) {
-        val v = r.coerceIn(0.3f, 1.7f)
+        // 音準區至少留 56dp，再小音準線和提示框的按鈕都看不清楚
+        val total = pitchBox.height + lyricBoxView.height
+        val least = if (total > 0) (2f * dp(56) / total).coerceIn(0.3f, 1f) else 0.3f
+        val v = r.coerceIn(least, 1.7f)
         (pitchBox.layoutParams as LinearLayout.LayoutParams).weight = v
         (lyricBoxView.layoutParams as LinearLayout.LayoutParams).weight = 2f - v
         pitchBox.requestLayout(); lyricBoxView.requestLayout()

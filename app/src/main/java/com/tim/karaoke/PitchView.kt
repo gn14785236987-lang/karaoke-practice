@@ -173,11 +173,12 @@ class PitchView(ctx: Context) : View(ctx) {
         val w = width.toFloat()
         val semi = height / (hi - lo).toFloat()
 
-        // 半音格線，C 音加標籤
+        // 半音格線，C 音加標籤。音準區縮小時，標籤會疊在一起的那幾條就不畫
+        val label = labelPaint.textSize * 1.2f
         var m = kotlin.math.ceil(lo).toInt()
         while (m <= hi) {
             val yy = y(m.toDouble())
-            if (m % 12 == 0 || (immersiveStyle && (m % 12 == 4 || m % 12 == 7))) {
+            if (m % 12 == 0 || (immersiveStyle && semi * 3 >= label && (m % 12 == 4 || m % 12 == 7))) {
                 canvas.drawLine(0f, yy, w, yy, cPaint)
                 canvas.drawText(PitchUtil.midiName(m), 4 * dp, yy - 2 * dp, labelPaint)
             } else if (!immersiveStyle) canvas.drawLine(0f, yy, w, yy, gridPaint)

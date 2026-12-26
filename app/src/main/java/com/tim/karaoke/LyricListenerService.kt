@@ -575,7 +575,8 @@ class LyricListenerService : NotificationListenerService(),
         if (lines.isEmpty()) return Display(statusText.ifEmpty { "♪" }, displayTitle(), null, 0)
         val p = position() + offset()
         val i = Lrc.indexAt(lines, p)
-        Lrc.leadIn(lines, i, p)?.let { return Display(it, lines[i + 1].text, null, p) }
+        // 逐字模式：圓點跟歌詞一樣填滿；逐字關閉時用 line1（每秒少一顆）
+        Lrc.leadIn(lines, i, p)?.let { return Display(it, lines[i + 1].text, Lrc.leadInLine(lines, i, p, withText = false), p) }
         return if (i < 0) Display(displayTitle(), lines[0].text, null, p)
         else Display(lines[i].text, lines.getOrNull(i + 1)?.text ?: "", lines[i], p)
     }
