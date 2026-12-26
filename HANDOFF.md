@@ -2,6 +2,11 @@
 
 > **每次暫停開發前更新本檔。** 最後更新：2026-12-26（台灣時間），Claude：懸浮換詞選單＋逐字跳動放大，待維護者實測。
 
+## 0a. 進行中：跟唱畫面配色跟隨封面
+- 分支 `claude/project-thread-zi63w3`，**疊在 `claude/project-thread-7g4ui0`（PR #8）之上**，因為兩者都改跟唱畫面；先合併 PR #8 再合併這個。維護者實測 OK 才合併。
+- 改動：`CoverArt.kt`、`CoverColors.kt`（新）、`CompanionActivity.kt`、`PitchView.kt`、`LyricListenerService.kt`（`playerNotificationArt`）、`CoverColorsTest.kt`、`PRIVACY.md`。設定 key（settings prefs）：`followCover`、`hlFollowCover`，皆預設 true。
+- 未實測：酷狗實際由哪個來源給封面（設定頁與事件記錄會顯示來源）、酷狗圖床 https 是否可下載、畫面觀感。雲端只驗證過曲庫搜尋有回傳封面網址。
+
 ## 0. 進行中：懸浮換詞選單、逐字跳動放大
 - 分支 `claude/project-thread-7g4ui0`（從 main `06a9721` 開出），以 dev 測試版交付，**維護者實測 OK 並同意後才能合併 main**。
 - 改動：`KaraokeTextView.kt`（新，取代 `KaraokeSpan.kt`）、`OverlayController.kt`（「換詞」選單）、`LyricListenerService.kt`（`findCandidates`／`useCandidate`，移除 `nextCandidate`）、`CompanionActivity.kt`、`FloatActivity.kt`、`Config.kt`（`word_pop`，0～3 預設 2）、`WordPopTest.kt`。

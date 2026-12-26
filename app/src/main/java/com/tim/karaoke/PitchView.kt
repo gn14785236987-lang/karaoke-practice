@@ -21,11 +21,15 @@ class PitchView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val cmpPaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFF9800.toInt() }
     private val cmpPaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF00E5FF.toInt() }
+    /** 沉浸式介面的主色（「現在」線）與還沒唱的音準線顏色，跟隨封面時會換 */
+    private var themeNow = 0xFF72F1CA.toInt()
+    private var themeNote = 0xFF93A4E6.toInt()
+    fun setThemeColors(now: Int, note: Int) { themeNow = now; themeNote = note; immersiveStyle = immersiveStyle }
     var immersiveStyle = false
         set(v) {
             field = v
             setBackgroundColor(if (v) 0x18070E20 else 0xFF121826.toInt())
-            nowPaint.color = if (v) 0xCC72F1CA.toInt() else 0xCCFF4081.toInt()
+            nowPaint.color = if (v) (themeNow and 0x00FFFFFF) or (0xCC shl 24) else 0xCCFF4081.toInt()
             nowPaint.strokeWidth = (if (v) 1.2f else 2f) * dp
             invalidate()
         }
@@ -195,7 +199,7 @@ class PitchView(ctx: Context) : View(ctx) {
                         else -> 0xFFE57373.toInt()
                     }
                 }
-                else -> if (immersiveStyle) 0xFF93A4E6.toInt() else 0x88B0BEC5.toInt()
+                else -> if (immersiveStyle) themeNote else 0x88B0BEC5.toInt()
             }
             val r = semi * 0.4f
             canvas.drawRoundRect(rect, r, r, notePaint)
