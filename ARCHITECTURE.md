@@ -16,8 +16,8 @@ Android App（Kotlin、無 Compose、純 Activity/View），套件 `com.tim.kara
 | `Lrc.kt` | LRC / KRC（酷狗逐字）/ QRC 解析 |
 | `ChineseConverter.kt` | OpenCC s2twp 簡轉台繁（字典在 `assets/opencc/`） |
 | `SharedLyrics.kt` | 懸浮與跟唱共用歌詞快取 `companion/<id>/lyrics.txt` |
-| `OverlayController.kt` | 懸浮歌詞視窗（雙行、控制列、鎖定穿透、「願」小圓鈕第二視窗、選單開著再點歌詞→開播放 App） |
-| `KaraokeSpan.kt` | 逐字由左到右漸層填色 |
+| `OverlayController.kt` | 懸浮歌詞視窗（雙行、控制列、鎖定穿透、「換詞」歌詞版本選單、「願」小圓鈕第二視窗、選單開著再點歌詞→開播放 App） |
+| `KaraokeTextView.kt` | 卡拉 OK 歌詞元件（懸浮＋跟唱共用）：逐字填色、唱到的字跳起放大。排版用 TextView，只自己畫字，不每幀重新排版；時間計算在 `WordPop`（純邏輯，有單元測試） |
 | `ActionReceiver.kt` | 通知列按鈕（顯示/隱藏、鎖定/解鎖） |
 
 ### 練唱與評分

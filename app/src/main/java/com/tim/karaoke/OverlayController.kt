@@ -1,6 +1,5 @@
 package com.tim.karaoke
 
-import android.animation.ArgbEvaluator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -10,16 +9,14 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.hypot
@@ -28,6 +25,7 @@ import kotlin.math.hypot
  * 桌面懸浮歌詞窗：雙行（目前句高亮 + 下一句）。
  * 點一下 → 展開控制列（進度條、上一首/播放/下一首、歌詞偏移、換詞、鎖定）；
  * 控制列開著時再點歌詞 → 開啟播放 App（像點通知列的播放器通知）；
+ * 「換詞」→ 控制列換成歌詞版本選單，點一個直接套用；
  * 拖曳 → 移動位置；鎖定 → 觸控穿透（從通知列或 App 解鎖）。
  */
 @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
@@ -44,13 +42,18 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         showRegister = false
         setBackgroundColor(0x33000000)
     }
-    private val line1 = TextView(ctx)
+    private val line1 = KaraokeTextView(ctx)
     private val line2 = TextView(ctx)
     private val controls = LinearLayout(ctx)
     private val seek = SeekBar(ctx)
     private val timeText = TextView(ctx)
     private val btnRow = LinearLayout(ctx)
     private val btnRow2 = LinearLayout(ctx)
+    /** 歌詞版本選單（按「換詞」時取代控制列） */
+    private val picker = LinearLayout(ctx)
+    private val pickerTitle = TextView(ctx)
+    private val pickerList = LinearLayout(ctx)
+    private var pickerSong = ""
     private lateinit var btnPlay: TextView
     private lateinit var btnLock: TextView
 
@@ -66,6 +69,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
     private val hideControls = Runnable { setControlsVisible(false) }
+    private val hidePicker = Runnable { closePicker() }
 
     // ───── 獨立的「願」按鈕（跟歌詞窗分開，可以自己拖；歌詞窗鎖定時仍可按） ─────
     private val wishBtn = TextView(ctx).apply {
@@ -169,6 +173,9 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         val pad = (12 * dp).toInt()
         root.orientation = LinearLayout.VERTICAL
         root.setPadding(pad, (8 * dp).toInt(), pad, (8 * dp).toInt())
+        // 跳起、放大的字會超出自己那一行，不要被裁掉
+        root.clipChildren = false
+        root.clipToPadding = false
 
         root.addView(pitch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (64 * dp).toInt()).apply {
             bottomMargin = (4 * dp).toInt()
@@ -201,7 +208,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         btnRow.addView(btn("延後") { svc.adjustOffset(-500) })  // 歌詞延後 0.5s
         btnRow2.orientation = LinearLayout.HORIZONTAL
         btnRow2.addView(btn("練唱") { togglePractice() })
-        btnRow2.addView(btn("換詞") { svc.nextCandidate() })
+        btnRow2.addView(btn("換詞") { openPicker() })
         btnLock = btn("🔒") { Prefs.get(ctx).edit().putBoolean(Prefs.LOCKED, true).apply() }
         btnRow2.addView(btnLock)
         // 隱藏：只收起懸浮窗，不影響播放；從通知列「顯示」或 App 首頁開關恢復
@@ -233,6 +240,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         controls.addView(btnRow)
         controls.addView(btnRow2)
         root.addView(controls)
+        buildPicker()
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
@@ -283,6 +291,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
                         } else {
                             v.performClick()
                             if (micHintShown) restartMic()   // 收音停了：點一下懸浮窗就重開
+                            else if (picker.visibility == View.VISIBLE) { if (e.y < picker.top) closePicker() }   // 點歌詞＝收起選單
                             else if (controls.visibility == View.VISIBLE && e.y < controls.top) {
                                 // 選單開著時再點歌詞（控制列以上）→ 開啟播放 App，像點通知一樣
                                 setControlsVisible(false)
@@ -311,6 +320,105 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
 
+    // ───── 歌詞版本選單 ─────
+    private fun buildPicker() {
+        picker.orientation = LinearLayout.VERTICAL
+        picker.visibility = View.GONE
+        val head = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        pickerTitle.textSize = 13f
+        head.addView(pickerTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(ctx).apply {
+            text = "✕"; textSize = 18f; gravity = Gravity.CENTER; contentDescription = "關閉歌詞選單"
+            val p = (8 * dp).toInt(); setPadding(p * 2, p, p, p)
+            setOnClickListener { closePicker() }
+        })
+        picker.addView(head)
+        pickerList.orientation = LinearLayout.VERTICAL
+        // 清單太長時限制高度、可捲動，懸浮窗才不會蓋滿整個畫面；捲動時重新計時收合
+        val scroll = object : ScrollView(ctx) {
+            override fun onMeasure(w: Int, h: Int) {
+                val max = minOf((230 * dp).toInt(), (ctx.resources.displayMetrics.heightPixels * 0.45f).toInt())
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST))
+            }
+
+            override fun onScrollChanged(l: Int, t: Int, ol: Int, ot: Int) {
+                super.onScrollChanged(l, t, ol, ot)
+                bumpPicker()
+            }
+        }
+        scroll.addView(pickerList)
+        picker.addView(scroll)
+        root.addView(picker)
+    }
+
+    private fun bumpPicker() {
+        main.removeCallbacks(hidePicker)
+        if (picker.visibility == View.VISIBLE) main.postDelayed(hidePicker, 20_000)
+    }
+
+    private fun openPicker() {
+        if (svc.title.isBlank()) return
+        setControlsVisible(false)
+        pickerSong = svc.songKey
+        pickerList.removeAllViews()
+        pickerTitle.text = "搜尋歌詞版本中…"
+        picker.visibility = View.VISIBLE
+        bumpPicker()
+        svc.findCandidates { list ->
+            if (picker.visibility == View.VISIBLE && pickerSong == svc.songKey) { fillPicker(list); bumpPicker() }
+        }
+    }
+
+    private fun closePicker() {
+        main.removeCallbacks(hidePicker)
+        if (picker.visibility == View.GONE) return
+        picker.visibility = View.GONE
+        pickerList.removeAllViews()
+    }
+
+    private fun showPickerTitle() {
+        val kind = when {
+            svc.lines.isEmpty() -> ""
+            svc.lines.any { it.words.isNotEmpty() } -> "　目前：逐字"
+            else -> "　目前：逐行（字不會跳動）"
+        }
+        pickerTitle.text = "選擇歌詞" + (if (svc.durationMs > 0) "　歌曲 ${fmt(svc.durationMs)}" else "") + kind
+    }
+
+    private fun fillPicker(list: List<Candidate>) {
+        pickerList.removeAllViews()
+        if (list.isEmpty()) { pickerTitle.text = "找不到其他歌詞"; return }
+        showPickerTitle()
+        val c = svc.cfg
+        val rows = ArrayList<TextView>()
+        fun mark() = list.forEachIndexed { i, cand ->
+            val on = svc.isCurrentCandidate(cand)
+            rows[i].text = (if (on) "✓ " else "${i + 1}. ") + cand.label + (if (cand.durationMs > 0) "　${fmt(cand.durationMs)}" else "")
+            rows[i].setTextColor(Config.opaque(if (on) c.hlColor else c.textColor))
+        }
+        for (cand in list) {
+            val tv = TextView(ctx).apply {
+                textSize = 14f
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                minHeight = (42 * dp).toInt(); gravity = Gravity.CENTER_VERTICAL
+                setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+                setOnClickListener {
+                    bumpPicker()
+                    pickerTitle.text = "下載中…"
+                    // 套用後選單留著，不合適可以馬上再點別的
+                    svc.useCandidate(cand) { ok ->
+                        if (picker.visibility != View.VISIBLE || pickerSong != svc.songKey) return@useCandidate
+                        if (ok) { mark(); showPickerTitle() } else pickerTitle.text = "這個版本下載失敗，請選別的"
+                        bumpPicker()
+                    }
+                }
+            }
+            rows += tv
+            pickerList.addView(tv)
+        }
+        mark()
+    }
+
     private fun bump() {
         main.removeCallbacks(hideControls)
         if (controls.visibility == View.VISIBLE) main.postDelayed(hideControls, 6000)
@@ -319,6 +427,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
 
     private fun setControlsVisible(show: Boolean) {
         if (show && svc.cfg.locked) return
+        if (show) closePicker()
         controls.visibility = if (show) View.VISIBLE else View.GONE
         bump()
     }
@@ -340,6 +449,8 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         }
         val ctl = Config.opaque(c.textColor)
         timeText.setTextColor(ctl)
+        pickerTitle.setTextColor(ctl)
+        ((picker.getChildAt(0) as LinearLayout).getChildAt(1) as TextView).setTextColor(ctl)
         for (row in listOf(btnRow, btnRow2))
             for (i in 0 until row.childCount) (row.getChildAt(i) as TextView).setTextColor(ctl)
 
@@ -353,6 +464,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
             // Android 12+：不吃觸控的覆蓋窗，透明度須 ≤ 0.8 觸控才會穿透到下層
             params.alpha = 0.8f
             controls.visibility = View.GONE
+            closePicker()
         } else {
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             params.alpha = 1f
@@ -407,8 +519,10 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         // 「願」按鈕獨立：懸浮歌詞隱藏時仍保留，只要有偵測到歌、按鈕開關開著就顯示
         showWishBtn(Prefs.get(ctx).getBoolean(Prefs.WISH_BTN, true) && svc.title.isNotBlank() && Settings.canDrawOverlays(ctx))
         if (!visible) {
+            closePicker()
             detach(); return
         }
+        if (picker.visibility == View.VISIBLE && pickerSong != svc.songKey) closePicker()   // 換歌了，舊選單不能再點
         attach()
         // 懸浮練唱：有勾選、這首有音準線才顯示
         // 勾了懸浮練唱就顯示；這首沒有音準線時只畫你的音高
@@ -434,10 +548,10 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         val cur = d.current
         if (cur != null && cur.words.isNotEmpty() && c.wordMode) {
             line1.setTextColor(base)
-            line1.text = karaoke(cur, d.pos, base, hl)
+            line1.showLine(cur, 0, d.pos, hl, base, c.wordPop, svc.isPlaying())
         } else {
             line1.setTextColor(hl)
-            if (line1.text.toString() != d.line1 || line1.text is Spanned) line1.text = d.line1
+            line1.showPlain(d.line1)
         }
         val b = d.line2
         if (line2.text.toString() != b) line2.text = b
@@ -462,16 +576,6 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
         }
     }
 
-    private val argb = ArgbEvaluator()
-
-    /** 已唱的字用高亮色，正在唱的那個字依進度漸變，未唱的用基本色 */
-    /** 逐字由左到右漸層掃過（跟練歌跟唱畫面同一套效果） */
-    private fun karaoke(line: LyricLine, pos: Long, base: Int, hl: Int): CharSequence {
-        val i = svc.lines.indexOf(line)
-        val end = svc.lines.getOrNull(i + 1)?.timeMs ?: (line.timeMs + 5000)
-        return Karaoke.span(line, pos, hl, base, line1, end)
-    }
-
     private fun attach() {
         if (attached) return
         try {
@@ -492,6 +596,7 @@ class OverlayController(private val ctx: Context, private val svc: LyricListener
 
     fun destroy() {
         main.removeCallbacks(hideControls)
+        main.removeCallbacks(hidePicker)
         showWishBtn(false)
         showTrash(false)
         detach()

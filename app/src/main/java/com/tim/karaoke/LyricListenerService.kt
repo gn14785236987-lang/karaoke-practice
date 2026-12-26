@@ -385,46 +385,52 @@ class LyricListenerService : NotificationListenerService(),
         }
     }
 
-    /** 換下一個候選歌詞 */
-    fun nextCandidate() {
+    /** 搜尋這首歌的全部歌詞版本（給選單用）。結果在主執行緒回傳；等待期間換歌了就不回傳 */
+    fun findCandidates(cb: (List<Candidate>) -> Unit) {
         val key = songKey
         val t = title
         val a = artist
         val dur = durationMs
-        if (t.isBlank()) return
-        val gen = ++generation
-        val existing = candidates
-        val start = candIdx
-        val curSource = source
-        statusText = "換歌詞中…"
-        render()
+        if (t.isBlank()) return cb(emptyList())
+        if (candidates.isNotEmpty()) return cb(candidates)
         io.execute {
-            val cands = existing.ifEmpty { LyricsFetcher.search(LyricsFetcher.cleanTitle(t), a, dur) }
-            var res: Loaded? = null
-            val n = cands.size
-            for (k in 1..n) {
-                val i = Math.floorMod(start + k, n)
-                if (i == start) continue
-                val c = cands[i]
-                if (c.label == curSource && start < 0) continue
-                val lrc = c.fetch() ?: continue
-                val l = Lrc.parse(lrc)
-                if (l.size >= 3) {
-                    LyricsCache(this).put(key, c.label, lrc)
-                    res = Loaded(l, c.label, cands, i)
-                    break
-                }
+            val found = try {
+                ChineseConverter.ensureLoaded(this)
+                LyricsFetcher.search(LyricsFetcher.cleanTitle(t), a, dur)
+            } catch (_: Exception) { emptyList() }
+            main.post {
+                if (key != songKey) return@post
+                if (candidates.isEmpty()) candidates = found
+                cb(candidates)
             }
-            if (res == null) {
+        }
+    }
+
+    /** 目前用的是不是這個版本。從快取載入的只記得來源名稱，同名版本有好幾個時無法分辨，就都不標 */
+    fun isCurrentCandidate(c: Candidate): Boolean =
+        if (candIdx >= 0) candidates.getOrNull(candIdx) === c
+        else c.label == source && candidates.count { it.label == source } == 1
+
+    /** 直接換成選單裡點的那個版本；done(false)＝下載失敗，維持原本的歌詞 */
+    fun useCandidate(c: Candidate, done: (Boolean) -> Unit) {
+        val key = songKey
+        val cands = candidates
+        val gen = ++generation
+        io.execute {
+            val lrc = try { c.fetch() } catch (_: Exception) { null }
+            val l = lrc?.let { Lrc.parse(it) }.orEmpty()
+            if (lrc == null || l.isEmpty()) {
                 main.post {
                     if (gen != generation) return@post
-                    candidates = cands
-                    statusText = if (lines.isEmpty()) "沒有其他歌詞可換" else ""
+                    if (lines.isEmpty()) statusText = "找不到歌詞"
                     render()
+                    done(false)
                 }
                 return@execute
             }
-            deliver(gen, res, "")
+            LyricsCache(this).put(key, c.label, lrc)
+            deliver(gen, Loaded(l, c.label, cands, cands.indexOf(c)), "")
+            main.post { if (gen == generation) done(true) }
         }
     }
 
