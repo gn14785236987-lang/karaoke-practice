@@ -115,8 +115,9 @@ class CompanionActivity : Activity() {
         top.addView(titleStack, LinearLayout.LayoutParams(0, -2, 1f))
         scoreText = TextView(this).apply { setTextColor(0xFFFFD54F.toInt()); textSize = 22f; typeface = Typeface.DEFAULT_BOLD }
         top.addView(scoreText)
-        top.addView(TextView(this).apply {
-            text = "⚙"; textSize = 24f; setTextColor(Color.WHITE); setPadding(dp(14), dp(6), dp(4), dp(6)); contentDescription = "設定"
+        top.addView(android.widget.ImageView(this).apply {
+            setImageDrawable(LineIcon(LineIcon.Kind.SETTINGS, dp(24), 0xE6FFFFFF.toInt()))
+            setPadding(dp(14), dp(10), dp(6), dp(10)); contentDescription = "設定"
             setOnClickListener { settingsDialog() }
         })
         root.addView(top)
@@ -183,6 +184,7 @@ class CompanionActivity : Activity() {
         lyricList = android.widget.ListView(this).apply {
             this.divider = null; isVerticalScrollBarEnabled = false; selector = android.graphics.drawable.ColorDrawable(0)
             clipChildren = false   // 跳起、放大的字會超出自己那一行
+            isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(44))   // 上下邊緣淡出，不硬切
             adapter = lyricAdapter
             setOnItemClickListener { _, _, pos, _ -> seekToLine(pos) }
             setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
@@ -288,6 +290,7 @@ class CompanionActivity : Activity() {
         playCell.tint(look.accent)
         ctlPlay.showPlaybackState(MediaState.playing, if (modern) look.onAccent else Color.WHITE)
         ctlSeek.progressTintList = if (modern) android.content.res.ColorStateList.valueOf(look.accent) else null
+        ctlSeek.glowColor = if (modern) look.accent else 0
         updateMicTool()
     }
 
@@ -298,6 +301,7 @@ class CompanionActivity : Activity() {
         judgeText.setTextColor(if (modern) Color.WHITE else 0xFFFF4081.toInt())
         artistText.setTextColor(0xB3FFFFFF.toInt())
         ctlSeek.thumbTintList = if (modern) android.content.res.ColorStateList.valueOf(Color.WHITE) else null
+        ctlSeek.dotScale = if (modern) 0.8f else 1f
         ctlSeek.progressBackgroundTintList = if (modern) android.content.res.ColorStateList.valueOf(0x66FFFFFF) else null
         (noNotesCard.background as android.graphics.drawable.GradientDrawable).setColor(if (modern) 0xB3000000.toInt() else 0xE61A2233.toInt())
         backdrop.visibility = if (modern) View.VISIBLE else View.GONE
@@ -318,12 +322,13 @@ class CompanionActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(2), dp(12), dp(8))
         }
-        fun tool(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        fun tool(label: String, icon: LineIcon.Kind, onClick: () -> Unit): TextView = TextView(this).apply {
+            setIcon(icon, 0xCCFFFFFF.toInt())
             text = label; setTextColor(0xCCFFFFFF.toInt()); textSize = 13f
             gravity = Gravity.CENTER; minimumHeight = dp(48)
             setOnClickListener { onClick() }
         }.also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-        tool("歌詞大小") {
+        tool("歌詞大小", LineIcon.Kind.TEXT_SIZE) {
             val preview = TextView(this).apply {
                 textSize = 16f; text = "歌詞大小：$lyricSize"
                 setPadding(dp(20), dp(12), dp(20), 0)
@@ -342,23 +347,33 @@ class CompanionActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; addView(preview); addView(slider)
             }).setPositiveButton("完成", null).show()
         }
-        tool("時間校正") {
+        tool("時間校正", LineIcon.Kind.TIMING) {
             if (key.isEmpty()) Toast.makeText(this, "先播放一首歌", Toast.LENGTH_SHORT).show()
             else alignBar.visibility = if (alignBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
-        micTool = tool("練唱收音") {
+        micTool = tool("練唱收音", LineIcon.Kind.MIC) {
             setPracticeMic(!(FloatPitch.micOn(this) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED))
         }
         toolsRow = row
         return row
     }
 
+    private fun TextView.setIcon(kind: LineIcon.Kind, color: Int) {
+        compoundDrawablePadding = dp(4)
+        setCompoundDrawables(null, LineIcon(kind, dp(20), color), null, null)
+    }
+
+    private var micIcon: LineIcon.Kind? = null
     private fun updateMicTool() {
         if (!::micTool.isInitialized) return
         val wanted = FloatPitch.micOn(this)
         val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         micTool.text = if (!wanted) "收音關閉" else if (allowed) "收音開啟" else "收音未授權"
-        micTool.setTextColor(if (wanted && allowed) look.accent else 0xCCFFFFFF.toInt())
+        val color = if (wanted && allowed) look.accent else 0xCCFFFFFF.toInt()
+        micTool.setTextColor(color)
+        val kind = if (wanted && allowed) LineIcon.Kind.MIC else LineIcon.Kind.MIC_OFF
+        if (kind != micIcon) { micIcon = kind; micTool.setIcon(kind, color) }
+        else (micTool.compoundDrawables[1] as? LineIcon)?.tint(color)
     }
 
     private fun setPracticeMic(on: Boolean) {
@@ -514,7 +529,7 @@ class CompanionActivity : Activity() {
 
     // ───────── 播放控制（進度條、上一首、播放／暫停、下一首） ─────────
     private lateinit var ctlBox: LinearLayout
-    private lateinit var ctlSeek: android.widget.SeekBar
+    private lateinit var ctlSeek: GlowSeekBar
     private lateinit var ctlPos: TextView
     private lateinit var ctlDur: TextView
     private lateinit var ctlPlay: TextView
@@ -533,7 +548,7 @@ class CompanionActivity : Activity() {
     private fun buildControls(): LinearLayout {
         ctlPos = TextView(this).apply { setTextColor(0xAAFFFFFF.toInt()) }
         ctlDur = TextView(this).apply { setTextColor(0xAAFFFFFF.toInt()) }
-        ctlSeek = android.widget.SeekBar(this).apply {
+        ctlSeek = GlowSeekBar(this).apply {
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: android.widget.SeekBar, v: Int, user: Boolean) {
                     if (user) ctlPos.text = mmss(v * 1000L)
@@ -637,7 +652,7 @@ class CompanionActivity : Activity() {
 
     private fun buildNoNotesCard(): LinearLayout {
         noNotesText = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(3))
+            setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(6))
         }
         loginBtn = Button(this).apply {
             text = "登入 Google 下載音準線"
@@ -654,16 +669,25 @@ class CompanionActivity : Activity() {
         learnHereBtn = Button(this).apply { text = "自己學這首"; alpha = 0.8f; setOnClickListener { manualLearn() } }
         noNotesCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(12), dp(8), dp(12), dp(10))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xE61A2233.toInt()); cornerRadius = dp(14).toFloat()
             }
             addView(noNotesText)
-            for (button in listOf(loginBtn, wishBtn, learnHereBtn)) {
-                button.minimumHeight = dp(40); button.minHeight = dp(40)
-                button.setPadding(dp(8), 0, dp(8), 0)
-                addView(button, LinearLayout.LayoutParams(-1, dp(42)))
-            }
+            // 按鈕並排：上下疊在矮螢幕放不下，第二個會被切掉（12/26 維護者回報）
+            addView(LinearLayout(this@CompanionActivity).apply {
+                gravity = Gravity.CENTER
+                for (button in listOf(loginBtn, wishBtn, learnHereBtn)) {
+                    button.isAllCaps = false; button.textSize = 13f; button.setTextColor(Color.WHITE); button.maxLines = 1
+                    button.stateListAnimator = null
+                    button.minWidth = 0; button.minimumWidth = 0; button.minHeight = 0; button.minimumHeight = 0
+                    button.setPadding(dp(14), 0, dp(14), 0)
+                    button.background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(0x40FFFFFF),
+                        android.graphics.drawable.GradientDrawable().apply { setColor(0x2EFFFFFF); cornerRadius = dp(20).toFloat() }, null)
+                    addView(button, LinearLayout.LayoutParams(-2, dp(40)).apply { leftMargin = dp(4); rightMargin = dp(4) })
+                }
+            }, LinearLayout.LayoutParams(-2, -2))
         }
         return noNotesCard
     }
@@ -1079,6 +1103,7 @@ class CompanionActivity : Activity() {
     private fun showSungLine(i: Int, pos: Long, tv: KaraokeTextView) {
         val cur = lyrics.getOrNull(i) ?: return tv.showPlain("")
         val end = lyrics.getOrNull(i + 1)?.timeMs ?: (cur.timeMs + 5000)
+        tv.glow = if (immersiveLook) Glow.LYRIC else 0f
         tv.showLine(cur, end, pos, hlColor, lyricColor, wordPop, running = false)   // 這個畫面本來就每一幀更新
     }
 

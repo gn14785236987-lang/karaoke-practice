@@ -93,6 +93,15 @@ class BackdropView(ctx: Context) : View(ctx) {
     }
 }
 
+/** 三處同色柔光的強度，以播放鈕為基準：唱過的字 30%、進度條 15%（維護者指定） */
+object Glow {
+    /** 播放鈕光暈最亮處的不透明度（0～255），20% */
+    const val BUTTON = 51
+    /** 字的筆畫細，模糊後字緣平均只剩約 36%；先除回來，看到的才是按鈕的 30% */
+    const val LYRIC = BUTTON / 255f * 0.30f / 0.36f
+    const val PROGRESS = BUTTON * 15 / 100
+}
+
 /** 播放鈕外圈的柔光：從按鈕邊緣的 20% 不透明度往外淡到 0 */
 private class GlowView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
@@ -105,7 +114,7 @@ private class GlowView(ctx: Context) : View(ctx) {
         fun a(alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
         val edge = 1f / PlayButtonCell.GLOW
         paint.shader = RadialGradient(width / 2f, height / 2f, r,
-            intArrayOf(a(51), a(51), a(20), a(0)), floatArrayOf(0f, edge, (edge + 1f) / 2f, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(a(Glow.BUTTON), a(Glow.BUTTON), a(Glow.BUTTON * 2 / 5), a(0)), floatArrayOf(0f, edge, (edge + 1f) / 2f, 1f), Shader.TileMode.CLAMP)
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = rebuild()
@@ -196,4 +205,120 @@ class PlayButtonCell(ctx: Context, private val button: TextView) : FrameLayout(c
         const val GLOW = 1.45f
         private const val REST = 0.88f
     }
+}
+
+/** 進度條：走過的部分帶一點柔光；圓點可縮小，但元件大小（觸控範圍）不變 */
+class GlowSeekBar(ctx: Context) : android.widget.SeekBar(ctx) {
+    private class Thumb(d: android.graphics.drawable.Drawable) : android.graphics.drawable.DrawableWrapper(d) {
+        var k = 1f
+            set(v) { field = v; invalidateSelf() }
+        override fun draw(c: Canvas) {
+            val s = c.save()
+            c.scale(k, k, bounds.exactCenterX(), bounds.exactCenterY())
+            super.draw(c)
+            c.restoreToCount(s)
+        }
+    }
+
+    private val dot = thumb?.let { Thumb(it) }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val band = Paint(Paint.DITHER_FLAG)
+    private val reach = 9 * resources.displayMetrics.density
+
+    init {
+        val off = thumbOffset
+        if (dot != null) { thumb = dot; thumbOffset = off }
+    }
+
+    /** 圓點的大小比例 */
+    var dotScale: Float
+        get() = dot?.k ?: 1f
+        set(v) { dot?.k = v }
+
+    /** 柔光顏色；0＝不畫 */
+    var glowColor = 0
+        set(v) { if (field != v) { field = v; paint.shader = null; invalidate() } }
+
+    override fun onDraw(c: Canvas) {
+        val x0 = paddingLeft.toFloat()
+        val x1 = x0 + (width - paddingLeft - paddingRight) * progress / max.coerceAtLeast(1)
+        if (glowColor != 0 && x1 > x0) {
+            // 中段上下漸淡，兩端各接半圈，頭尾才不會硬切
+            if (paint.shader == null) {
+                val rgb = glowColor and 0x00FFFFFF
+                val a = rgb or (Glow.PROGRESS shl 24); val b = rgb or ((Glow.PROGRESS / 2) shl 24)
+                paint.shader = RadialGradient(0f, 0f, reach, intArrayOf(a, b, rgb), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                band.shader = LinearGradient(0f, -reach, 0f, reach, intArrayOf(rgb, b, a, b, rgb),
+                    floatArrayOf(0f, 0.275f, 0.5f, 0.725f, 1f), Shader.TileMode.CLAMP)
+            }
+            val s = c.save()
+            c.translate(x0, paddingTop + (height - paddingTop - paddingBottom) / 2f)
+            c.drawRect(-reach, -reach, 0f, reach, paint)
+            c.drawRect(0f, -reach, x1 - x0, reach, band)
+            c.translate(x1 - x0, 0f)
+            c.drawRect(0f, -reach, reach, reach, paint)
+            c.restoreToCount(s)
+        }
+        super.onDraw(c)
+    }
+}
+
+/** 細線圖示：同一個線寬、圓頭，底部功能列與設定齒輪共用 */
+class LineIcon(private val kind: Kind, private val sizePx: Int, color: Int) : android.graphics.drawable.Drawable() {
+    enum class Kind { TEXT_SIZE, TIMING, MIC, MIC_OFF, SETTINGS }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.5f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        this.color = color
+    }
+    private val path = android.graphics.Path()
+
+    init { setBounds(0, 0, sizePx, sizePx); build() }
+
+    fun tint(c: Int) { if (paint.color != c) { paint.color = c; invalidateSelf() } }
+
+    /** 畫在 24×24 的格子上 */
+    private fun build() = path.run {
+        fun line(x0: Float, y0: Float, x1: Float, y1: Float) { moveTo(x0, y0); lineTo(x1, y1) }
+        when (kind) {
+            Kind.TEXT_SIZE -> {   // 大 T、小 T
+                line(3f, 5.5f, 14f, 5.5f); line(8.5f, 5.5f, 8.5f, 19f)
+                line(14f, 11.5f, 21f, 11.5f); line(17.5f, 11.5f, 17.5f, 19f)
+            }
+            Kind.TIMING -> {      // 時鐘
+                addCircle(12f, 12f, 8.5f, android.graphics.Path.Direction.CW)
+                moveTo(12f, 7.5f); lineTo(12f, 12f); lineTo(15.2f, 14f)
+            }
+            Kind.MIC, Kind.MIC_OFF -> {
+                addRoundRect(9f, 3f, 15f, 14f, 3f, 3f, android.graphics.Path.Direction.CW)
+                addArc(5.5f, 5f, 18.5f, 17.5f, 0f, 180f)
+                line(12f, 17.5f, 12f, 21f)
+                if (kind == Kind.MIC_OFF) line(4f, 3.5f, 20f, 20.5f)
+            }
+            Kind.SETTINGS -> {    // 八齒齒輪外框＋中心圓
+                val teeth = 8; val step = 2 * Math.PI / teeth
+                for (i in 0 until teeth) for ((off, r) in listOf(-0.30 to 7.0, -0.19 to 9.3, 0.19 to 9.3, 0.30 to 7.0)) {
+                    val a = (i + off) * step
+                    val x = (12 + r * Math.cos(a)).toFloat(); val y = (12 + r * Math.sin(a)).toFloat()
+                    if (isEmpty) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+                addCircle(12f, 12f, 3f, android.graphics.Path.Direction.CW)
+            }
+        }
+    }
+
+    override fun getIntrinsicWidth() = sizePx
+    override fun getIntrinsicHeight() = sizePx
+    override fun draw(c: Canvas) {
+        val s = c.save()
+        c.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        c.scale(bounds.width() / 24f, bounds.height() / 24f)
+        c.drawPath(path, paint)
+        c.restoreToCount(s)
+    }
+    override fun setAlpha(a: Int) { paint.alpha = a }
+    override fun setColorFilter(f: android.graphics.ColorFilter?) { paint.colorFilter = f }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }

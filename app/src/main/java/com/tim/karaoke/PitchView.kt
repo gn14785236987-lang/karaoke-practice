@@ -31,9 +31,10 @@ class PitchView(ctx: Context) : View(ctx) {
     var immersiveStyle = false
         set(v) {
             field = v
-            setBackgroundColor(if (v) 0x18000000 else 0xFF121826.toInt())
+            setBackgroundColor(if (v) 0 else 0xFF121826.toInt())
             nowPaint.color = if (v) (themeNow and 0x00FFFFFF) or (0xCC shl 24) else 0xCCFF4081.toInt()
             nowPaint.strokeWidth = (if (v) 1.2f else 2f) * dp
+            cPaint.color = if (v) 0x30FFFFFF else 0x44FFFFFF   // 沉浸式的格線暗 30%，不搶音準線
             invalidate()
         }
     var notes: List<Note> = emptyList()

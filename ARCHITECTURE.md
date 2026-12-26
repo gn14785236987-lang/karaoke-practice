@@ -25,7 +25,7 @@ Android App（Kotlin、無 Compose、純 Activity/View），套件 `com.tim.kara
 |---|---|
 | `CoverArt.kt` | 找目前歌曲封面：媒體資訊圖→圖片網址→播放通知大圖→酷狗曲庫（歌名＋歌手都相符才用，圖片走 https）；換歌後 10 秒內每秒看、之後每 5 秒 |
 | `CoverColors.kt` | 封面取色與配色 `CoverTheme`（純邏輯，有單元測試）：依彩度加權挑主色相→六個固定強調色之一；依封面最亮處決定底色要蓋多深（強調色對比 ≥ 4.5、上區白字 ≥ 7）；軟體模糊 |
-| `ImmersiveViews.kt` | `BackdropView`（封面分三區壓暗、換圖淡入）、`PlayButtonCell`（漸層圓鈕、呼吸光暈、按壓回彈） |
+| `ImmersiveViews.kt` | `BackdropView`（封面分三區壓暗、換圖淡入）、`PlayButtonCell`（漸層圓鈕、呼吸光暈、按壓回彈）、`GlowSeekBar`（柔光、圓點縮小但觸控範圍不變）、`LineIcon`（細線圖示）、`Glow`（三處柔光強度比例） |
 | `CompanionActivity.kt` | **最大檔（~2400 行）**。跟唱畫面＋擁有者工具：音準線、評分、偏移、學旋律、自動學旋律、排隊錄歌、歌單轉排隊、願望待命、比對測試 |
 | `PitchView.kt` | 捲動音準條（灰＝要唱、綠黃紅＝命中、青線＝你的音高） |
 | `Pitch.kt` | YIN 基頻偵測、MIDI 換算、八度折疊 |
