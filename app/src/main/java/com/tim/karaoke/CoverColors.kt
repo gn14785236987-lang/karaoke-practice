@@ -9,39 +9,60 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** 跟唱畫面（沉浸式）的一組配色 */
+/** 跟唱畫面（沉浸式）的一組配色。強調色以外的元件一律用不同透明度的白色，不放在這裡 */
 data class CoverTheme(
+    /** 背景三區的底色：上（標題、音準線）、中（歌詞）、下（操作按鈕） */
     val bgTop: Int, val bgMid: Int, val bgBottom: Int,
-    /** 主色：進度條、播放鈕、分數、「現在」線、唱到的字 */
+    /** 強調色：當前歌詞、播放鈕與光暈、進度條、音準指示線、麥克風啟用 */
     val accent: Int,
-    /** 畫在主色上的圖示 */
+    /** 畫在強調色上的圖示 */
     val onAccent: Int,
-    /** 還沒唱的音準線 */
-    val note: Int,
-    /** 工具列文字、歌手 */
-    val soft: Int, val dim: Int,
-    /** 提示卡底色 */
-    val card: Int,
+    /** 底色蓋住封面圖的不透明度（上區、中區）；封面越亮蓋越多，字才看得清楚 */
+    val scrimTop: Float, val scrimMid: Float,
 ) {
+    /** 往另一組配色過渡，f 0～1 */
+    fun towards(o: CoverTheme, f: Float) = CoverTheme(
+        CoverColors.mix(bgTop, o.bgTop, f), CoverColors.mix(bgMid, o.bgMid, f), CoverColors.mix(bgBottom, o.bgBottom, f),
+        CoverColors.mix(accent, o.accent, f), CoverColors.mix(onAccent, o.onAccent, f),
+        scrimTop + (o.scrimTop - scrimTop) * f, scrimMid + (o.scrimMid - scrimMid) * f,
+    )
+
     companion object {
         /** 沒有封面時的原本配色（深藍＋薄荷綠） */
         val DEFAULT = CoverTheme(
-            bgTop = 0xFF0A1329.toInt(), bgMid = 0xFF192C49.toInt(), bgBottom = 0xFF0A1022.toInt(),
-            accent = 0xFF72F1CA.toInt(), onAccent = 0xFF092137.toInt(), note = 0xFF93A4E6.toInt(),
-            soft = 0xFFDAE6F7.toInt(), dim = 0xFFB9C5DA.toInt(), card = 0xE61A2233.toInt(),
+            bgTop = 0xFF0A1329.toInt(), bgMid = 0xFF14233C.toInt(), bgBottom = 0xFF05070D.toInt(),
+            accent = CoverColors.MINT, onAccent = 0xFF092137.toInt(), scrimTop = 0.6f, scrimMid = 0.8f,
         )
     }
 }
 
 /** 從封面像素挑主色並產生配色（純邏輯，不碰 Android，可單元測試） */
 object CoverColors {
-    /** 封面圖疊在背景上的不透明度 */
-    const val BACKDROP_ALPHA = 0.18f
+    // 強調色固定用這六個：亮度、飽和度相近，任何專輯都不會太刺眼（維護者指定的色系）
+    const val MINT = 0xFF72F1CA.toInt()        // 黑白灰 → 薄荷綠
+    const val ICE = 0xFF8CCBFA.toInt()         // 藍、青 → 冰晶藍
+    const val LAVENDER = 0xFFC2A8FA.toInt()    // 紫 → 薰衣草紫
+    const val CORAL = 0xFFFA9A9E.toInt()       // 紅、桃紅 → 珊瑚粉
+    const val CHAMPAGNE = 0xFFEBCB90.toInt()   // 棕、橘、黃 → 香檳金
+    const val EMERALD = 0xFF66DB9E.toInt()     // 綠 → 翡翠綠
+
+    /** 主色相 → 強調色；null＝黑白灰 */
+    fun accentFor(hue: Float?): Int = when {
+        hue == null -> MINT
+        hue < 14f || hue >= 318f -> CORAL
+        hue < 68f -> CHAMPAGNE
+        hue < 168f -> EMERALD
+        hue < 252f -> ICE
+        else -> LAVENDER
+    }
+
     private const val BINS = 24
     /** 平均彩度低於這個值視為黑白封面 */
-    private const val MIN_CHROMA = 0.035f
-    /** 主色對背景的最低對比（WCAG 一般文字 4.5:1） */
+    private const val MIN_CHROMA = 0.025f
+    /** 強調色對歌詞區背景的最低對比（WCAG 一般文字 4.5:1） */
     const val MIN_CONTRAST = 4.5
+    /** 白字對上區背景的最低對比；上區還有半透明白字，所以抓高一點 */
+    const val TOP_CONTRAST = 7.0
 
     private fun r(c: Int) = (c shr 16) and 0xFF
     private fun g(c: Int) = (c shr 8) and 0xFF
@@ -112,36 +133,57 @@ object CoverColors {
         return (deg + 360f) % 360f
     }
 
-    private fun average(pixels: IntArray): Int {
-        var r = 0L; var g = 0L; var b = 0L
-        for (p in pixels) { r += r(p); g += g(p); b += b(p) }
-        val n = pixels.size
-        return rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    /** 封面裡偏亮的部分（亮度第 95 百分位）：字要蓋得過最亮的地方，不能只看平均 */
+    private fun bright(pixels: IntArray): Int {
+        val s = pixels.sortedBy { luminance(it) }
+        return s[(s.size - 1) * 95 / 100]
+    }
+
+    /** 從 least 開始加深，直到 fg 在封面最亮處也有足夠對比 */
+    private fun scrim(least: Float, base: Int, bright: Int, fg: Int, need: Double): Float {
+        var a = least
+        while (a < 0.95f && contrast(fg, mix(bright, base, a)) < need) a += 0.01f
+        return a
+    }
+
+    /** 輕微模糊（方框模糊兩次，結果接近高斯）。自己做是因為系統的即時模糊要 Android 12 以上 */
+    fun blur(px: IntArray, w: Int, h: Int, radius: Int): IntArray {
+        var src = px
+        repeat(2) {
+            src = blurRows(src, w, h, radius)      // 模糊每列並轉置
+            src = blurRows(src, h, w, radius)      // 再做一次＝模糊每欄並轉回來
+        }
+        return src
+    }
+
+    private fun blurRows(s: IntArray, w: Int, h: Int, rad: Int): IntArray {
+        val out = IntArray(s.size); val n = 2 * rad + 1
+        for (y in 0 until h) {
+            var r = 0; var g = 0; var b = 0
+            fun at(x: Int) = s[y * w + x.coerceIn(0, w - 1)]
+            for (x in -rad..rad) { val c = at(x); r += r(c); g += g(c); b += b(c) }
+            for (x in 0 until w) {
+                out[x * h + y] = rgb(r / n, g / n, b / n)
+                val add = at(x + rad + 1); val sub = at(x - rad)
+                r += r(add) - r(sub); g += g(add) - g(sub); b += b(add) - b(sub)
+            }
+        }
+        return out
     }
 
     /** 沒有可用像素時回傳 null（呼叫端用原本配色） */
     fun themeFrom(pixels: IntArray): CoverTheme? {
         if (pixels.isEmpty()) return null
         val hue = mainHue(pixels)
-        val h = hue ?: 0f
-        fun tone(s: Float, l: Float) = hsl(h, if (hue == null) 0f else s, l)
-        val mid = tone(0.50f, 0.18f)
-        // 文字實際疊在「漸層＋淡淡的封面」上，用這個顏色算對比；淺色封面時主色會自動調亮
-        val behind = mix(mid, average(pixels), BACKDROP_ALPHA)
-        var accent = CoverTheme.DEFAULT.accent   // 黑白封面：背景用中性灰，主色維持薄荷綠，否則會和白色歌詞分不開
-        var onAccent = CoverTheme.DEFAULT.onAccent
-        if (hue != null) {
-            var l = 0.66f
-            accent = hsl(h, 0.85f, l)
-            while (contrast(accent, behind) < MIN_CONTRAST && l < 0.88f) { l += 0.02f; accent = hsl(h, 0.85f, l) }
-            onAccent = hsl(h, 0.55f, 0.12f)
-        }
+        fun tone(s: Float, l: Float) = hsl(hue ?: 0f, if (hue == null) 0f else s, l)
+        val accent = accentFor(hue)
+        val top = tone(0.50f, 0.11f); val mid = tone(0.50f, 0.08f)
+        val hi = bright(pixels)
         return CoverTheme(
-            bgTop = tone(0.55f, 0.09f), bgMid = mid, bgBottom = tone(0.55f, 0.07f),
-            accent = accent, onAccent = onAccent,
-            note = tone(0.18f, 0.68f),   // 彩度壓低：才不會和唱準（綠）／普通（黃）／沒準（紅）混淆
-            soft = tone(0.45f, 0.91f), dim = tone(0.25f, 0.80f),
-            card = (tone(0.35f, 0.15f) and 0x00FFFFFF) or (0xE6 shl 24),
+            bgTop = top, bgMid = mid, bgBottom = tone(0.40f, 0.02f),
+            accent = accent, onAccent = hsl(hueOf(accent), 0.55f, 0.12f),
+            scrimTop = scrim(0.50f, top, hi, -1, TOP_CONTRAST),
+            scrimMid = scrim(0.84f, mid, hi, accent, MIN_CONTRAST),
         )
     }
 }

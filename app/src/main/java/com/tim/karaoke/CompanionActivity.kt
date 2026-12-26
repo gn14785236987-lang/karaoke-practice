@@ -39,12 +39,13 @@ class CompanionActivity : Activity() {
     private lateinit var artistText: TextView
     private lateinit var screenRoot: FrameLayout
     private lateinit var contentRoot: LinearLayout
-    private lateinit var backdrop: android.widget.ImageView
+    private lateinit var backdrop: BackdropView
     private lateinit var toolsRow: LinearLayout
     private lateinit var micTool: TextView
     /** 沉浸式介面目前的配色：預設深藍＋薄荷綠，抓到封面就換成封面的顏色 */
     private var look = CoverTheme.DEFAULT
     private var coverTheme: CoverTheme? = null
+    private var coverBitmap: android.graphics.Bitmap? = null
     private var coverSource = "還沒開始播放"
     private val coverArt by lazy { CoverArt(this) { b, t, src -> onCover(b, t, src) } }
     private lateinit var scoreText: TextView
@@ -90,13 +91,7 @@ class CompanionActivity : Activity() {
 
     private fun buildUi() {
         screenRoot = FrameLayout(this)
-        backdrop = android.widget.ImageView(this).apply {
-            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            alpha = CoverColors.BACKDROP_ALPHA
-            if (android.os.Build.VERSION.SDK_INT >= 31)
-                setRenderEffect(android.graphics.RenderEffect.createBlurEffect(dp(36).toFloat(), dp(36).toFloat(), android.graphics.Shader.TileMode.CLAMP))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
+        backdrop = BackdropView(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         screenRoot.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         contentRoot = root
@@ -253,34 +248,58 @@ class CompanionActivity : Activity() {
 
     private fun onCover(b: android.graphics.Bitmap?, t: CoverTheme?, src: String) {
         coverSource = src
-        backdrop.setImageBitmap(b)
+        coverBitmap = b
         coverTheme = t
         applyTheme()
     }
 
-    /** 套用目前配色；唱準／普通／沒準的綠黃紅不變，避免看不出唱得準不準 */
+    private var themeAnim: android.animation.ValueAnimator? = null
+    /** 要過渡到的配色；look 是畫面上目前（可能過渡到一半）的配色 */
+    private var lookTarget = CoverTheme.DEFAULT
+
+    /** 換成目前封面的配色：背景圖和強調色一起在 800ms 內過渡 */
     private fun applyTheme() {
-        val modern = immersiveLook
-        look = (if (modern && followCover) coverTheme else null) ?: CoverTheme.DEFAULT
-        screenRoot.background = if (modern) android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(look.bgTop, look.bgMid, look.bgBottom)
-        ) else android.graphics.drawable.ColorDrawable(0xFF0B0F1A.toInt())
-        scoreText.setTextColor(if (modern) look.accent else 0xFFFFD54F.toInt())
-        artistText.setTextColor(look.dim)
-        pitchView.setThemeColors(look.accent, look.note)
-        for (i in 0 until toolsRow.childCount) (toolsRow.getChildAt(i) as? TextView)?.setTextColor(look.soft)
-        ctlSeek.progressTintList = if (modern) android.content.res.ColorStateList.valueOf(look.accent) else null
-        ctlSeek.thumbTintList = if (modern) android.content.res.ColorStateList.valueOf(Color.WHITE) else null
-        (noNotesCard.background as android.graphics.drawable.GradientDrawable).setColor(look.card)
-        applyCtlScale()
+        val ct = coverTheme
+        lookTarget = when {
+            !immersiveLook || ct == null -> CoverTheme.DEFAULT
+            followCover -> ct
+            else -> CoverTheme.DEFAULT.copy(scrimTop = ct.scrimTop, scrimMid = ct.scrimMid)
+        }
+        themeAnim?.cancel()
+        val from = look; val to = lookTarget
+        backdrop.change(coverBitmap, to)
+        themeAnim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 800
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                look = if (f >= 1f) to else from.towards(to, f)
+                backdrop.setFade(f)
+                paintAccent()
+            }
+            start()
+        }
         applyLyricStyle()
+    }
+
+    /** 強調色只給：當前歌詞（hlColor）、播放鈕與光暈、進度條、音準指示線、麥克風啟用；其餘用不同透明度的白色 */
+    private fun paintAccent() {
+        val modern = immersiveLook
+        pitchView.setAccent(look.accent)
+        playCell.tint(look.accent)
+        ctlPlay.showPlaybackState(MediaState.playing, if (modern) look.onAccent else Color.WHITE)
+        ctlSeek.progressTintList = if (modern) android.content.res.ColorStateList.valueOf(look.accent) else null
         updateMicTool()
     }
 
     private fun applyImmersiveLook() {
         val modern = immersiveLook
-        contentRoot.setBackgroundColor(if (modern) 0x2507101E else Color.TRANSPARENT)
+        screenRoot.setBackgroundColor(0xFF0B0F1A.toInt())
+        scoreText.setTextColor(if (modern) Color.WHITE else 0xFFFFD54F.toInt())
+        judgeText.setTextColor(if (modern) Color.WHITE else 0xFFFF4081.toInt())
+        artistText.setTextColor(0xB3FFFFFF.toInt())
+        ctlSeek.thumbTintList = if (modern) android.content.res.ColorStateList.valueOf(Color.WHITE) else null
+        ctlSeek.progressBackgroundTintList = if (modern) android.content.res.ColorStateList.valueOf(0x66FFFFFF) else null
+        (noNotesCard.background as android.graphics.drawable.GradientDrawable).setColor(if (modern) 0xB3000000.toInt() else 0xE61A2233.toInt())
         backdrop.visibility = if (modern) View.VISIBLE else View.GONE
         titleText.gravity = if (modern) Gravity.CENTER else Gravity.START
         artistText.gravity = Gravity.CENTER
@@ -290,6 +309,7 @@ class CompanionActivity : Activity() {
         setRatio(pitchRatio)
         updateSongHeader()
         applyUiScale()
+        applyCtlScale()
         applyTheme()
     }
 
@@ -299,7 +319,7 @@ class CompanionActivity : Activity() {
             setPadding(dp(12), dp(2), dp(12), dp(8))
         }
         fun tool(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
-            text = label; setTextColor(0xFFDAE6F7.toInt()); textSize = 13f
+            text = label; setTextColor(0xCCFFFFFF.toInt()); textSize = 13f
             gravity = Gravity.CENTER; minimumHeight = dp(48)
             setOnClickListener { onClick() }
         }.also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
@@ -338,7 +358,7 @@ class CompanionActivity : Activity() {
         val wanted = FloatPitch.micOn(this)
         val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         micTool.text = if (!wanted) "收音關閉" else if (allowed) "收音開啟" else "收音未授權"
-        micTool.setTextColor(if (wanted && allowed) look.accent else look.soft)
+        micTool.setTextColor(if (wanted && allowed) look.accent else 0xCCFFFFFF.toInt())
     }
 
     private fun setPracticeMic(on: Boolean) {
@@ -405,6 +425,7 @@ class CompanionActivity : Activity() {
         // 切去酷狗切換人聲／原曲／伴奏時，麥克風也停；回來再開
         stopRecording()
         pitchView.removeCallbacks(tick)
+        playCell.breathe(false)
     }
 
     // ───────── 每一幀 ─────────
@@ -497,6 +518,7 @@ class CompanionActivity : Activity() {
     private lateinit var ctlPos: TextView
     private lateinit var ctlDur: TextView
     private lateinit var ctlPlay: TextView
+    private lateinit var playCell: PlayButtonCell
     private val ctlBtns = ArrayList<TextView>()
     private lateinit var ctlPrev: TextView
     private lateinit var ctlNext: TextView
@@ -539,7 +561,8 @@ class CompanionActivity : Activity() {
         val row2 = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             addView(btn("") { tc()?.skipToPrevious() }.also { ctlPrev = it }, w())
-            addView(ctlPlay, w())
+            playCell = PlayButtonCell(this@CompanionActivity, ctlPlay)
+            addView(playCell, w())
             addView(btn("") { tc()?.skipToNext() }.also { ctlNext = it }, w())
         }
         ctlRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(row1); addView(row2) }
@@ -550,7 +573,7 @@ class CompanionActivity : Activity() {
             setOnClickListener { ctlCollapsed = !ctlCollapsed; applyCollapse() }
         }
         ctlBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), dp(8))
+            orientation = LinearLayout.VERTICAL
             addView(ctlToggle); addView(ctlRows)
         }
         applyCollapse()
@@ -576,11 +599,12 @@ class CompanionActivity : Activity() {
         for (b in ctlBtns) { b.textSize = 26f * k; b.setPadding(0, dp((6 * k).toInt()), 0, dp((6 * k).toInt())); b.tag = null }
         ctlPrev.setMediaIcon(MediaIcon.PREV); ctlNext.setMediaIcon(MediaIcon.NEXT)
         val modern = immersiveLook
-        val size = dp((56 * k.coerceIn(0.85f, 1.4f)).toInt())
-        ctlPlay.layoutParams = LinearLayout.LayoutParams(if (modern) size else 0, if (modern) size else -2, if (modern) 0f else 1f)
-        ctlPlay.background = if (modern) android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(look.accent)
-        } else null
+        val size = dp((52 * k.coerceIn(0.85f, 1.4f)).toInt())
+        // 光暈比按鈕大，外框要留到光暈的大小，否則會被切掉
+        val cell = (size * PlayButtonCell.GLOW).toInt()
+        playCell.layoutParams = LinearLayout.LayoutParams(if (modern) cell else 0, if (modern) cell else -2, if (modern) 0f else 1f)
+        playCell.style(modern, size)
+        ctlBox.setPadding(dp(12), 0, dp(12), if (modern) 0 else dp(8))   // 光暈外框已有留白
         ctlPlay.showPlaybackState(MediaState.playing, if (modern) look.onAccent else Color.WHITE)
         ctlSeek.minimumHeight = dp((24 * k).toInt())
         ctlSeek.scaleY = k.coerceAtMost(1.5f)
@@ -599,6 +623,7 @@ class CompanionActivity : Activity() {
         if (!ctlSeeking) { ctlSeek.progress = (pos / 1000).toInt(); ctlPos.text = mmss(pos.coerceAtLeast(0)) }
         ctlDur.text = if (dur > 0) mmss(dur) else "--:--"
         ctlPlay.showPlaybackState(MediaState.playing, if (immersiveLook) look.onAccent else Color.WHITE)
+        playCell.breathe(MediaState.playing && resumed)
     }
 
     // ───────── 沒有音準線時的提示卡 ─────────
@@ -1176,8 +1201,8 @@ class CompanionActivity : Activity() {
         set(v) { prefs.edit().putInt("lyricColor", v).apply() }
     private var hlColor: Int
         get() {
-            // 跟隨封面時用封面主色（沒封面或黑白封面除外）；和歌詞顏色太像就分不出唱到哪，改用自己設定的顏色
-            if (look.accent != CoverTheme.DEFAULT.accent && hlFollowCover && CoverColors.distinct(look.accent, lyricColor)) return look.accent
+            // 跟隨封面時用封面主色；和歌詞顏色太像就分不出唱到哪，改用自己設定的顏色
+            if (immersiveLook && followCover && hlFollowCover && CoverColors.distinct(lookTarget.accent, lyricColor)) return look.accent
             return prefs.getInt("hlColor", if (immersiveLook) CoverTheme.DEFAULT.accent else 0xFF00E5FF.toInt())
         }
         set(v) { prefs.edit().putInt("hlColor", v).apply() }
@@ -2637,6 +2662,7 @@ class CompanionActivity : Activity() {
         stopRecording()
         Learner.onPoint = null
         coverArt.close()
+        themeAnim?.cancel()
         super.onDestroy()
     }
 

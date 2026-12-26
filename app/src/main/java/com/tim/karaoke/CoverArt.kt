@@ -22,7 +22,7 @@ import java.util.concurrent.RejectedExecutionException
  * 目前歌曲的封面。依序找，前面的有就不用後面的：
  * 1. 播放器媒體資訊裡的圖 2. 媒體資訊裡的圖片網址 3. 播放器通知上的大圖 4. 酷狗曲庫搜尋（歌名＋歌手）
  * 播放器常常先送歌名、晚一點才換圖，所以換歌後會持續重看，圖變了才通知。
- * 全部在背景執行緒做；onCover 在主執行緒呼叫，bitmap 為 null＝這首找不到封面。
+ * 全部在背景執行緒做；onCover 在主執行緒呼叫，bitmap 是已輕微模糊、可直接當背景的圖；null＝這首找不到封面。
  */
 class CoverArt(ctx: Context, private val onCover: (bitmap: Bitmap?, theme: CoverTheme?, source: String) -> Unit) {
     private val app = ctx.applicationContext
@@ -100,7 +100,16 @@ class CoverArt(ctx: Context, private val onCover: (bitmap: Bitmap?, theme: Cover
         val sig = px.contentHashCode()
         if (hasCover && sig == shown) return
         shown = sig; hasCover = true
-        post(k, soft, CoverColors.themeFrom(px), src)
+        post(k, softened(soft), CoverColors.themeFrom(px), src)
+    }
+
+    private fun softened(b: Bitmap): Bitmap {
+        val k = BLUR_SIZE.toFloat() / maxOf(b.width, b.height)
+        val w = (b.width * k).toInt().coerceAtLeast(1); val h = (b.height * k).toInt().coerceAtLeast(1)
+        val s = Bitmap.createScaledBitmap(b, w, h, true)
+        val px = IntArray(w * h)
+        s.getPixels(px, 0, w, 0, 0, w, h)
+        return Bitmap.createBitmap(CoverColors.blur(px, w, h, 2), w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun post(k: String, b: Bitmap?, t: CoverTheme?, src: String) = main.post {
@@ -154,6 +163,7 @@ class CoverArt(ctx: Context, private val onCover: (bitmap: Bitmap?, theme: Cover
 
     private companion object {
         const val SAMPLE = 48
+        const val BLUR_SIZE = 384
         const val MAX_BYTES = 6 * 1024 * 1024
     }
 }

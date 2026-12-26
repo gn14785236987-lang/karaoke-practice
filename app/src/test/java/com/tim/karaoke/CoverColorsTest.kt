@@ -29,20 +29,47 @@ class CoverColorsTest {
         assertNull(CoverColors.themeFrom(IntArray(0)))
     }
 
-    /** 各種色相、深淺的封面：主色與白字對實際背景都要看得清楚，色相要跟封面一致 */
-    @Test fun readableForEveryHue() {
-        val states = intArrayOf(0xFF72F1CA.toInt(), 0xFFFFC107.toInt(), 0xFFE57373.toInt())
-        for (h in 0 until 360 step 10) for (s in floatArrayOf(0.3f, 0.6f, 1f)) for (l in floatArrayOf(0.2f, 0.5f, 0.8f)) {
-            val c = CoverColors.hsl(h.toFloat(), s, l)
-            val t = CoverColors.themeFrom(IntArray(64) { c })!!
-            val msg = "h=$h s=$s l=$l"
-            val behind = CoverColors.mix(t.bgMid, c, CoverColors.BACKDROP_ALPHA)
-            assertTrue(msg, CoverColors.contrast(t.accent, behind) >= CoverColors.MIN_CONTRAST)
-            assertTrue(msg, CoverColors.contrast(-1, behind) >= CoverColors.MIN_CONTRAST)
+    @Test fun accentFamilies() {
+        fun accent(rgb: Long) = CoverColors.themeFrom(IntArray(64) { rgb.toInt() })!!.accent
+        assertEquals("深藍", CoverColors.ICE, accent(0xFF1B2F6B))
+        assertEquals("紫", CoverColors.LAVENDER, accent(0xFF5B2C83))
+        assertEquals("紅", CoverColors.CORAL, accent(0xFFB01C24))
+        assertEquals("棕", CoverColors.CHAMPAGNE, accent(0xFF6B4226))
+        assertEquals("綠", CoverColors.EMERALD, accent(0xFF2E6B3A))
+        assertEquals("深灰", CoverColors.MINT, accent(0xFF2B2B2D))
+    }
+
+    /** 各種色相、深淺，再加上全白、黑底白塊的封面：歌詞區的強調色、上區的白字都要看得清楚 */
+    @Test fun readableForEveryCover() {
+        val covers = ArrayList<IntArray>()
+        for (h in 0 until 360 step 10) for (s in floatArrayOf(0.3f, 0.6f, 1f)) for (l in floatArrayOf(0.2f, 0.5f, 0.8f))
+            covers += IntArray(64) { CoverColors.hsl(h.toFloat(), s, l) }
+        covers += IntArray(64) { -1 }
+        covers += IntArray(100) { if (it < 80) 0xFF000000.toInt() else -1 }
+        for (px in covers) {
+            val t = CoverColors.themeFrom(px)!!
+            val msg = "%08x".format(px[px.size - 1])
+            val c = px[px.size - 1]   // 最亮的那塊
+            assertTrue(msg, CoverColors.contrast(t.accent, CoverColors.mix(c, t.bgMid, t.scrimMid)) >= CoverColors.MIN_CONTRAST)
+            assertTrue(msg, CoverColors.contrast(-1, CoverColors.mix(c, t.bgTop, t.scrimTop)) >= CoverColors.TOP_CONTRAST)
             assertTrue(msg, CoverColors.contrast(t.onAccent, t.accent) >= CoverColors.MIN_CONTRAST)
-            assertTrue(msg, hueGap(CoverColors.hueOf(t.accent), h.toFloat()) < 8f)
-            for (x in states) assertTrue("$msg 音準線和唱過的顏色太像", CoverColors.distinct(t.note, x))
+            assertTrue("$msg 唱到的字要和白色歌詞分得開", CoverColors.distinct(t.accent, -1))
         }
+    }
+
+    @Test fun themeTransitionStartsAndEndsExactly() {
+        val a = CoverTheme.DEFAULT; val b = CoverColors.themeFrom(IntArray(64) { 0xFFB01C24.toInt() })!!
+        assertEquals(a, a.towards(b, 0f))
+        assertEquals(b.accent, a.towards(b, 1f).accent)
+    }
+
+    @Test fun blurKeepsFlatAreasAndLayout() {
+        val flat = IntArray(12 * 7) { 0xFF336699.toInt() }
+        assertTrue(CoverColors.blur(flat, 12, 7, 2).all { it == 0xFF336699.toInt() })
+        // 左黑右白的非正方形圖：模糊後左邊仍黑、右邊仍白（沒有轉置錯）
+        val half = IntArray(40 * 9) { if (it % 40 < 20) 0xFF000000.toInt() else -1 }
+        val out = CoverColors.blur(half, 40, 9, 2)
+        assertEquals(0xFF000000.toInt(), out[4 * 40 + 2]); assertEquals(-1, out[4 * 40 + 37])
     }
 
     @Test fun picksCoverOnlyForSameSongAndArtist() {
